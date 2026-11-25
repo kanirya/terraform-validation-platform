@@ -1,0 +1,12 @@
+.container { padding: 1.5rem; max-width: 720px; }
+.section { margin-bottom: 1.5rem; }
+.section label { display: block; margin: 0.5rem 0 0.25rem; font-size: 0.85rem; font-weight: 500; }
+.section input, .section textarea, .section select { width: 100%; padding: 0.4rem 0.5rem; border: 1px solid var(--border); border-radius: 4px; font-size: 0.85rem; }
+.actions { display: flex; gap: 0.5rem; margin-bottom: 0.75rem; }
+.actions button { padding: 0.5rem 1rem; border-radius: 4px; border: none; cursor: pointer; background: var(--primary); color: #fff; }
+.testBtn { background: var(--bg-secondary) !important; color: var(--text) !important; border: 1px solid var(--border) !important; }
+.success { color: #16a34a; }
+.error { color: #dc2626; }
+.table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+.table th, .table td { padding: 0.4rem 0.5rem; border-bottom: 1px solid var(--border); text-align: left; }
+.table input { padding: 0.3rem; font-size: 0.8rem; }

@@ -1,0 +1,22 @@
+// Barrel re-export — all API modules available from './api'
+export { fetchApi, sanitize, BASE_URL } from './http';
+export * from './types';
+export * from './auth';
+export * from './runs';
+export * from './workspaces';
+export * from './organizations';
+export * from './teams';
+export * from './vcs';
+export * from './policies';
+export * from './variables';
+export * from './state';
+export * from './notifications';
+export * from './webhooks';
+export * from './drift';
+export * from './ai';
+export * from './dashboard';
+export * from './audit';
+export * from './sso';
+export * from './modules';
+export * from './promotions';
+export * from './editor';

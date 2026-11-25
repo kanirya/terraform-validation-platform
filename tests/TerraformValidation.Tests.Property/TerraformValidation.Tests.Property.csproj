@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" Version="6.0.4" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" Version="10.0.0" />
+    <PackageReference Include="FsCheck" Version="3.3.2" />
+    <PackageReference Include="FsCheck.Xunit" Version="3.3.2" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <!-- Several components under test (e.g. the LSP relay, middleware) live in the Api assembly and reference ASP.NET Core. -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\TerraformValidation.Domain\TerraformValidation.Domain.csproj" />
+    <ProjectReference Include="..\..\src\TerraformValidation.Application\TerraformValidation.Application.csproj" />
+    <ProjectReference Include="..\..\src\TerraformValidation.Infrastructure\TerraformValidation.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\TerraformValidation.Api\TerraformValidation.Api.csproj" />
+    <!-- Outbox trace/correlation propagation property drives the real drain pass (OutboxDrainBackgroundService.DrainOnceAsync). -->
+    <ProjectReference Include="..\..\src\TerraformValidation.Workers\TerraformValidation.Workers.csproj" />
+  </ItemGroup>
+
+</Project>

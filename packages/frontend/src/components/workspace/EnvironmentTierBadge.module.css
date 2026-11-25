@@ -1,0 +1,25 @@
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px var(--space-2, 8px);
+  border-radius: var(--radius-full, 9999px);
+  font-size: var(--font-size-xs, 0.75rem);
+  font-weight: var(--font-weight-medium, 500);
+  text-transform: capitalize;
+  white-space: nowrap;
+}
+
+.development {
+  color: #1d4ed8;
+  background-color: #dbeafe;
+}
+
+.staging {
+  color: #92400e;
+  background-color: #fef3c7;
+}
+
+.production {
+  color: #991b1b;
+  background-color: #fee2e2;
+}

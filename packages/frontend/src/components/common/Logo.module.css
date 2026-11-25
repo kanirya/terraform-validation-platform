@@ -1,0 +1,182 @@
+.logo {
+  color: var(--text-primary, #ffffff);
+  display: inline-block;
+  overflow: visible; /* keep round caps + glow from clipping */
+}
+
+/* --- Static / one-shot draw (single stroke layer) ------------------------- */
+
+/* Fully drawn by default (static brand use). pathLength=1 normalizes the dash. */
+.stroke {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+}
+
+/* One-shot signature draw-in (login / hero reveal). */
+.draw .stroke {
+  stroke-dashoffset: 1;
+  animation: tfDraw 900ms cubic-bezier(0.65, 0, 0.35, 1) forwards;
+}
+.draw .stroke:nth-of-type(2) {
+  animation-delay: 380ms;
+}
+
+/* --- Loop: faint base outline + bright gradient tracer -------------------- */
+
+.loop {
+  filter: drop-shadow(0 0 9px rgba(0, 153, 255, 0.45));
+}
+
+/* The always-visible ghost of the mark. */
+.base {
+  opacity: 0.16;
+}
+
+/* A single bright light segment that travels along each letter path. */
+.tracer {
+  stroke-dasharray: 0.34 0.66; /* 34% lit, 66% gap over the normalized path */
+  stroke-dashoffset: 1;
+  animation: tfTrace 1.5s linear infinite;
+}
+
+@keyframes tfDraw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* Moving the dash pattern by one full path length sweeps the lit segment along. */
+@keyframes tfTrace {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* --- Morph: infrastructure cube -> TF (premium loading animation) --------- */
+
+.morph {
+  color: #ffffff;
+  filter: drop-shadow(0 0 10px rgba(0, 153, 255, 0.35));
+}
+
+/* Cube group: assembles, holds, then dissolves upward/outward. */
+.cube {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: cubeCycle 4.2s ease-in-out infinite;
+}
+.cubeStroke {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: cubeDraw 4.2s ease-in-out infinite;
+}
+
+/* TF group: fades/scales in as the cube dissolves. */
+.tf {
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+  animation: tfCycle 4.2s ease-in-out infinite;
+}
+.tfStroke {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: tfDrawMorph 4.2s ease-in-out infinite;
+}
+
+@keyframes cubeCycle {
+  0% {
+    opacity: 0;
+    transform: scale(0.72) rotate(-12deg);
+  }
+  9% {
+    opacity: 1;
+  }
+  26% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+  40% {
+    opacity: 0;
+    transform: scale(1.32) rotate(18deg);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.72) rotate(-12deg);
+  }
+}
+
+@keyframes cubeDraw {
+  0% {
+    stroke-dashoffset: 1;
+  }
+  22% {
+    stroke-dashoffset: 0;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes tfCycle {
+  0%,
+  34% {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+  47% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  90% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes tfDrawMorph {
+  0%,
+  36% {
+    stroke-dashoffset: 1;
+  }
+  68% {
+    stroke-dashoffset: 0;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .draw .stroke {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+  .tracer {
+    animation: none;
+    stroke-dasharray: 1;
+    stroke-dashoffset: 0;
+  }
+  .base {
+    opacity: 0;
+  }
+  /* Morph: skip the sequence — just show the finished TF. */
+  .cube,
+  .cubeStroke {
+    animation: none;
+    opacity: 0;
+  }
+  .tf {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+  .tfStroke {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+}

@@ -1,0 +1,100 @@
+.tabBar {
+  display: flex;
+  background: #252526;
+  overflow-x: auto;
+  overflow-y: hidden;
+  height: 35px;
+  flex-shrink: 0;
+  scrollbar-width: thin;
+  scrollbar-color: #424242 transparent;
+}
+
+.tabBar::-webkit-scrollbar {
+  height: 3px;
+}
+
+.tabBar::-webkit-scrollbar-thumb {
+  background: #424242;
+}
+
+.tab {
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  height: 100%;
+  min-width: 0;
+  max-width: 200px;
+  background: #2d2d2d;
+  border-right: 1px solid #252526;
+  cursor: pointer;
+  gap: 6px;
+  flex-shrink: 0;
+  position: relative;
+  font-size: 13px;
+  color: #969696;
+  transition: background 0.1s;
+}
+
+.tab:hover {
+  background: #353535;
+}
+
+.tabActive {
+  background: #1e1e1e;
+  color: #ffffff;
+}
+
+.tabActive::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: #007acc;
+}
+
+.tabIcon {
+  font-size: 14px;
+  flex-shrink: 0;
+}
+
+.tabLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tabDirty {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #e2c08d;
+  flex-shrink: 0;
+}
+
+.tabClose {
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: #969696;
+  font-size: 14px;
+  cursor: pointer;
+  border-radius: 3px;
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity 0.1s;
+}
+
+.tab:hover .tabClose {
+  opacity: 1;
+}
+
+.tabClose:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}

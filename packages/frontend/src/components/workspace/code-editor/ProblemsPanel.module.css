@@ -1,0 +1,133 @@
+/* Problems panel — lists LSP + terraform validate diagnostics.
+   Styling mirrors the dark-theme conventions used by IDE.module.css and the
+   sibling code-editor panels (ContentSearchPanel, StatusBar). */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  color: #cccccc;
+  font-size: 12px;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid #333333;
+  flex-shrink: 0;
+}
+
+.headerTitle {
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-size: 11px;
+  color: #bbbbbb;
+}
+
+.counts {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.count {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #cccccc;
+}
+
+.list {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  min-height: 0;
+}
+
+.item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 10px;
+  cursor: pointer;
+  border-radius: 3px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.item:hover {
+  background: #094771;
+}
+
+.item:focus {
+  outline: 1px solid #007acc;
+  outline-offset: -1px;
+}
+
+.glyph {
+  flex-shrink: 0;
+  font-size: 11px;
+  line-height: 1;
+}
+
+.error {
+  color: #f48771;
+}
+
+.warning {
+  color: #d9a441;
+}
+
+.info {
+  color: #75beff;
+}
+
+.hint {
+  color: #b180d7;
+}
+
+.message {
+  color: #cccccc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+  min-width: 0;
+}
+
+.source {
+  color: #888888;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.location {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0;
+  color: #888888;
+  font-size: 11px;
+  flex-shrink: 0;
+  max-width: 45%;
+}
+
+.path {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.position {
+  flex-shrink: 0;
+}
+
+.noProblems {
+  padding: 12px;
+  color: #888888;
+  font-size: 12px;
+  line-height: 1.4;
+}

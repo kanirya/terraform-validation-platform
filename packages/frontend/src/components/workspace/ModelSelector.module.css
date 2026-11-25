@@ -1,0 +1,148 @@
+.container {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-secondary, rgba(255, 255, 255, 0.5));
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.dropdown {
+  position: relative;
+}
+
+.trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-width: 190px;
+  padding: 0.4rem 0.7rem;
+  border: 1px solid var(--border-color, rgba(255, 255, 255, 0.12));
+  border-radius: 8px;
+  background: var(--bg-primary, rgba(0, 0, 0, 0.25));
+  color: var(--text-primary, rgba(255, 255, 255, 0.9));
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.trigger:hover {
+  border-color: var(--primary, #6366f1);
+}
+
+.trigger:focus-visible {
+  outline: none;
+  border-color: var(--primary, #6366f1);
+  box-shadow: 0 0 0 2px rgba(99, 130, 246, 0.25);
+}
+
+.triggerLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.triggerName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.placeholder {
+  color: var(--text-secondary, rgba(255, 255, 255, 0.4));
+}
+
+.icon {
+  font-size: 0.9rem;
+  line-height: 1;
+}
+
+.arrow {
+  font-size: 0.6rem;
+  color: var(--text-secondary, rgba(255, 255, 255, 0.4));
+  transition: transform 0.15s ease;
+}
+
+.arrowOpen {
+  transform: rotate(180deg);
+}
+
+.menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 50;
+  min-width: 300px;
+  margin: 0;
+  padding: 0.3rem;
+  list-style: none;
+  border: 1px solid var(--border-color, rgba(255, 255, 255, 0.12));
+  border-radius: 10px;
+  background: var(--bg-elevated, #1a1a24);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.option {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  width: 100%;
+  padding: 0.55rem 0.6rem;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-primary, rgba(255, 255, 255, 0.9));
+  text-align: left;
+  cursor: pointer;
+}
+
+.option:hover:not(.optionDisabled) {
+  background: rgba(99, 102, 241, 0.12);
+}
+
+.option:focus-visible {
+  outline: none;
+  background: rgba(99, 102, 241, 0.16);
+}
+
+.optionDisabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.optionText {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.optionName {
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.optionDesc {
+  font-size: 0.72rem;
+  line-height: 1.35;
+  color: var(--text-secondary, rgba(255, 255, 255, 0.5));
+}
+
+.lock {
+  font-size: 0.72rem;
+}
+
+.check {
+  color: var(--primary, #6366f1);
+}
+
+.loading {
+  font-size: 0.8rem;
+  color: var(--text-secondary, rgba(255, 255, 255, 0.5));
+}

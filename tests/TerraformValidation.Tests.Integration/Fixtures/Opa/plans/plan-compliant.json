@@ -1,0 +1,47 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.9.5",
+  "resource_changes": [
+    {
+      "address": "aws_s3_bucket.artifacts",
+      "mode": "managed",
+      "type": "aws_s3_bucket",
+      "name": "artifacts",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": {
+          "bucket": "tfvalidation-artifacts",
+          "acl": "private",
+          "server_side_encryption_configuration": [
+            {
+              "rule": [
+                {
+                  "apply_server_side_encryption_by_default": [
+                    { "sse_algorithm": "aws:kms" }
+                  ]
+                }
+              ]
+            }
+          ],
+          "tags": {
+            "Owner": "platform-team",
+            "Environment": "prod"
+          }
+        }
+      }
+    }
+  ],
+  "planned_values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_s3_bucket.artifacts",
+          "type": "aws_s3_bucket",
+          "name": "artifacts"
+        }
+      ]
+    }
+  }
+}

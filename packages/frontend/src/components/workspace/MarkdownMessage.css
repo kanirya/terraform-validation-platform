@@ -1,0 +1,125 @@
+/* Global markdown styles for AI chat responses (Requirement 12.1-12.3). */
+.markdownBody {
+  white-space: normal;
+  font-size: 13px;
+  line-height: 1.55;
+  color: inherit;
+  word-break: break-word;
+}
+
+.markdownBody > *:first-child { margin-top: 0; }
+.markdownBody > *:last-child { margin-bottom: 0; }
+
+/* Paragraphs */
+.markdownBody p { margin: 6px 0; }
+
+/* Headings */
+.markdownBody h1,
+.markdownBody h2,
+.markdownBody h3,
+.markdownBody h4,
+.markdownBody h5,
+.markdownBody h6 {
+  margin: 12px 0 6px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: #fff;
+}
+.markdownBody h1 { font-size: 18px; }
+.markdownBody h2 { font-size: 16px; }
+.markdownBody h3 { font-size: 14.5px; }
+.markdownBody h4 { font-size: 13.5px; }
+.markdownBody h5,
+.markdownBody h6 { font-size: 12.5px; color: rgba(255, 255, 255, 0.7); }
+
+/* Emphasis */
+.markdownBody strong { font-weight: 700; color: #fff; }
+.markdownBody em { font-style: italic; }
+.markdownBody del { opacity: 0.6; }
+
+/* Lists */
+.markdownBody ul,
+.markdownBody ol {
+  margin: 6px 0;
+  padding-left: 22px;
+}
+.markdownBody li { margin: 3px 0; }
+.markdownBody li > ul,
+.markdownBody li > ol { margin: 3px 0; }
+
+/* Task list checkboxes (GFM) */
+.markdownBody input[type='checkbox'] {
+  margin-right: 6px;
+  vertical-align: middle;
+}
+
+/* Links */
+.markdownBody a {
+  color: #818cf8;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.markdownBody a:hover { color: #a5b4fc; }
+
+/* Inline code (Requirement 12.3) */
+.markdownBody .inlineCode {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: 12px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #f0abfc;
+  word-break: break-word;
+}
+
+/* Fenced code blocks — highlighter renders its own <pre>/<div>; keep mono font */
+.markdownBody pre,
+.markdownBody pre code,
+.markdownBody div[class*='language-'] code {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace) !important;
+}
+
+/* Blockquotes */
+.markdownBody blockquote {
+  margin: 8px 0;
+  padding: 4px 12px;
+  border-left: 3px solid rgba(99, 102, 241, 0.5);
+  background: rgba(99, 102, 241, 0.06);
+  color: rgba(255, 255, 255, 0.7);
+}
+
+/* Horizontal rule */
+.markdownBody hr {
+  border: none;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  margin: 12px 0;
+}
+
+/* Tables (GFM, Requirement 12.1) */
+.markdownBody .tableWrap {
+  overflow-x: auto;
+  margin: 8px 0;
+}
+.markdownBody table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 12px;
+}
+.markdownBody th,
+.markdownBody td {
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  padding: 5px 9px;
+  text-align: left;
+}
+.markdownBody th {
+  background: rgba(255, 255, 255, 0.06);
+  font-weight: 600;
+  color: #fff;
+}
+.markdownBody tr:nth-child(even) td {
+  background: rgba(255, 255, 255, 0.02);
+}
+
+/* Images */
+.markdownBody img { max-width: 100%; border-radius: 6px; }

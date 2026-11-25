@@ -1,0 +1,1 @@
+{"main-capability":{"identifier":"main-capability","description":"Main application capability","local":true,"windows":["main"],"permissions":["core:default","notification:default","shell:default","dialog:default"]}}

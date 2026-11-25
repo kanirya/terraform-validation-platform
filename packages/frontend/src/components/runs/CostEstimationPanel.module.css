@@ -1,0 +1,63 @@
+.panel {
+  background: var(--color-surface);
+  border-radius: 12px;
+  padding: 1rem 1.25rem;
+  margin-top: 1rem;
+  box-shadow: rgba(0, 153, 255, 0.15) 0px 0px 0px 1px;
+}
+
+.head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.75rem; }
+.title { font-size: 1rem; font-weight: 600; color: var(--color-text); }
+
+.muted { color: var(--color-text-secondary); font-size: 0.85rem; }
+
+.unavailable {
+  color: var(--color-warning);
+  font-size: 0.85rem;
+  background: rgba(236, 178, 46, 0.08);
+  border: 1px solid rgba(236, 178, 46, 0.25);
+  border-radius: 8px;
+  padding: 0.6rem 0.75rem;
+}
+.reason { color: var(--color-text-secondary); }
+
+.summary { display: flex; gap: 2rem; flex-wrap: wrap; }
+.summaryItem { display: flex; flex-direction: column; gap: 0.2rem; }
+.summaryLabel { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--color-text-secondary); }
+.total { font-size: 1.5rem; font-weight: 700; color: var(--color-text); }
+
+.delta { font-size: 1.15rem; font-weight: 700; }
+.deltaUp { color: var(--color-error); }
+.deltaDown { color: var(--color-success); }
+.deltaZero { color: var(--color-text-secondary); }
+
+.toggle {
+  background: none; border: none; cursor: pointer;
+  color: var(--color-primary); font-size: 0.85rem;
+  margin-top: 0.9rem; padding: 0.25rem 0;
+}
+.toggle:hover { text-decoration: underline; }
+
+.breakdown { list-style: none; margin: 0.5rem 0 0; padding: 0; }
+.row {
+  display: flex; align-items: center; gap: 0.75rem;
+  padding: 0.5rem 0; border-top: 1px solid var(--color-border);
+  font-size: 0.85rem;
+}
+.glyph { flex: 0 0 auto; width: 1.1rem; text-align: center; font-weight: 700; font-family: 'JetBrains Mono', monospace; }
+.create { color: var(--color-success); }
+.destroy { color: var(--color-error); }
+.update { color: var(--color-warning); }
+.noop { color: var(--color-text-secondary); }
+
+.addr { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; }
+.addrName { color: var(--color-text); font-family: 'JetBrains Mono', monospace; font-size: 0.8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.addrType { color: var(--color-text-secondary); font-size: 0.72rem; }
+
+.cost { flex: 0 0 auto; color: var(--color-text); font-variant-numeric: tabular-nums; }
+
+.modify { display: flex; align-items: center; gap: 0.4rem; flex: 0 0 auto; font-variant-numeric: tabular-nums; }
+.before { color: var(--color-text-secondary); text-decoration: line-through; }
+.arrow { color: var(--color-text-secondary); }
+.after { color: var(--color-text); }
+.rowDelta { font-weight: 600; }

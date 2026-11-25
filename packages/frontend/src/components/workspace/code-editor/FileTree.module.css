@@ -1,0 +1,130 @@
+.tree {
+  user-select: none;
+  font-size: 13px;
+  padding-bottom: 20px;
+  /* Own scroll container for the virtualizer: fills the sidebar pane (which provides the bounded
+     height) so `useVirtualizer` can measure a viewport and render only near-visible rows. */
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  box-sizing: border-box;
+}
+
+.node {
+  display: flex;
+  align-items: center;
+  padding: 3px 8px;
+  padding-left: calc(var(--depth, 0) * 16px + 8px);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-radius: 0;
+  position: relative;
+}
+
+.node:hover {
+  background: #2a2d2e;
+}
+
+.nodeActive {
+  background: #094771;
+}
+
+.nodeActive:hover {
+  background: #094771;
+}
+
+.nodeIcon {
+  flex-shrink: 0;
+  width: 18px;
+  font-size: 14px;
+  text-align: center;
+  margin-right: 4px;
+}
+
+.nodeName {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.modifiedDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #e2c08d;
+  margin-left: 6px;
+  flex-shrink: 0;
+}
+
+.chevron {
+  width: 16px;
+  text-align: center;
+  font-size: 10px;
+  margin-right: 2px;
+  color: #888888;
+  flex-shrink: 0;
+}
+
+/* Context Menu */
+.contextMenu {
+  position: fixed;
+  background: #252526;
+  border: 1px solid #3c3c3c;
+  border-radius: 4px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+  z-index: 1000;
+  min-width: 160px;
+  padding: 4px 0;
+}
+
+.contextMenuItem {
+  padding: 6px 16px;
+  cursor: pointer;
+  font-size: 12px;
+  color: #cccccc;
+}
+
+.contextMenuItem:hover {
+  background: #094771;
+}
+
+.contextMenuDivider {
+  height: 1px;
+  background: #3c3c3c;
+  margin: 4px 0;
+}
+
+/* Inline rename input */
+.renameInput {
+  background: #3c3c3c;
+  border: 1px solid #007acc;
+  color: #cccccc;
+  padding: 1px 4px;
+  font-size: 13px;
+  font-family: inherit;
+  outline: none;
+  width: 100%;
+  border-radius: 2px;
+}
+
+/* New file/folder inline input */
+.newItemInput {
+  display: flex;
+  align-items: center;
+  padding: 3px 8px;
+  padding-left: calc(var(--depth, 0) * 16px + 8px);
+}
+
+.newItemInputField {
+  flex: 1;
+  background: #3c3c3c;
+  border: 1px solid #007acc;
+  color: #cccccc;
+  padding: 2px 6px;
+  font-size: 12px;
+  font-family: inherit;
+  outline: none;
+  border-radius: 2px;
+}

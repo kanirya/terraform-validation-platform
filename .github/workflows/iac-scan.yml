@@ -1,0 +1,292 @@
+name: IaC Scan
+
+# Infrastructure-as-code scanning of the platform's OWN infrastructure code
+# (deploy/Dockerfile, docker-compose files, CI workflow definitions, and any
+# platform-owned Terraform). Fixture Terraform under test-terraform/ is
+# intentionally excluded - it is validation sample data, not platform infra.
+#
+# Requirements: 17.4 (IaC scanning with tfsec or checkov), 17.6 (report findings
+# at or above the configured severity threshold in the pipeline results).
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  schedule:
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+env:
+  # Findings at or above this severity fail the job. LOW < MEDIUM < HIGH < CRITICAL.
+  IAC_SEVERITY_THRESHOLD: HIGH
+  # Severity assumed for findings that carry no severity metadata. Checkov OSS
+  # only ships severities when a platform API key is configured, so unrated
+  # findings are reported but do not block by default.
+  IAC_UNRATED_SEVERITY: MEDIUM
+  CHECKOV_VERSION: 3.3.8
+
+jobs:
+  checkov:
+    name: Checkov (Terraform, Dockerfile, CI config, Compose/YAML)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Checkov
+        run: pip install "checkov==${CHECKOV_VERSION}"
+
+      - name: Scan platform infrastructure code
+        env:
+          # Optional. When set, Checkov downloads severity metadata so the
+          # threshold gate can act on real severities. Results are not uploaded.
+          CHECKOV_API_KEY: ${{ secrets.CHECKOV_API_KEY }}
+        run: |
+          set -euo pipefail
+
+          # Frameworks must be valid Checkov runner names. Compose files have no
+          # dedicated runner — they are covered by the generic `yaml` framework.
+          ARGS=(
+            --directory .
+            --framework terraform dockerfile github_actions gitlab_ci yaml secrets
+            --skip-path 'test-terraform'
+            --skip-path 'node_modules'
+            --skip-path 'packages/frontend/dist'
+            --skip-path 'packages/desktop/src-tauri/target'
+            --skip-path 'packages/desktop/src-tauri/gen'
+            --skip-path '/bin/'
+            --skip-path '/obj/'
+            --soft-fail
+          )
+
+          if [ -n "${CHECKOV_API_KEY:-}" ]; then
+            ARGS+=(--bc-api-key "${CHECKOV_API_KEY}" --skip-results-upload)
+          fi
+
+          # Single scan emitting both report formats: results_json.json (threshold
+          # evaluation) and results_sarif.sarif (code scanning upload).
+          checkov "${ARGS[@]}" --output json --output sarif --output-file-path .
+
+          ls -la results_json.json results_sarif.sarif
+
+      - name: Report findings against severity threshold
+        id: report
+        run: |
+          set -euo pipefail
+
+          jq --arg unrated "${IAC_UNRATED_SEVERITY}" --arg threshold "${IAC_SEVERITY_THRESHOLD}" '
+            def rank($s): {"LOW":1,"MEDIUM":2,"HIGH":3,"CRITICAL":4}[($s // "" | ascii_upcase)] // 0;
+            def sev: (.severity // "") | if type == "object" then (.name // "") else tostring end;
+            [ (if type == "array" then .[] else . end)
+              | (.check_type // "unknown") as $framework
+              | (.results.failed_checks // [])[]
+              | { framework: $framework,
+                  id: (.check_id // "unknown"),
+                  name: (.check_name // ""),
+                  file: ((.file_path // "") | ltrimstr("/")),
+                  line: ([((.file_line_range // [1])[0] // 1), 1] | max),
+                  rated: ((sev | length) > 0),
+                  severity: (if (sev | length) > 0 then (sev | ascii_upcase) else ($unrated | ascii_upcase) end) }
+              | . + { at_threshold: (rank(.severity) >= rank($threshold)) }
+            ] | sort_by(-(rank(.severity)), .file, .line)
+          ' results_json.json > findings.json
+
+          TOTAL=$(jq 'length' findings.json)
+          BLOCKING=$(jq '[.[] | select(.at_threshold)] | length' findings.json)
+          echo "total=${TOTAL}" >> "$GITHUB_OUTPUT"
+          echo "blocking=${BLOCKING}" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "## IaC scan — Checkov"
+            echo
+            echo "- Findings: **${TOTAL}**"
+            echo "- Severity threshold: **${IAC_SEVERITY_THRESHOLD}** (unrated findings treated as ${IAC_UNRATED_SEVERITY})"
+            echo "- At or above threshold: **${BLOCKING}**"
+            echo
+            if [ "$TOTAL" -gt 0 ]; then
+              echo "| Severity | Framework | Check | Location | Description |"
+              echo "| --- | --- | --- | --- | --- |"
+              jq -r '.[0:100][] | "| \(.severity)\(if .rated then "" else " (unrated)" end) | \(.framework) | \(.id) | \(.file):\(.line) | \(.name) |"' findings.json
+              if [ "$TOTAL" -gt 100 ]; then
+                echo
+                echo "_Showing first 100 of ${TOTAL} findings. Full results are in the job artifact and code scanning alerts._"
+              fi
+            else
+              echo "No failed checks."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          jq -r '.[] | select(.at_threshold) | "::error file=\(.file),line=\(.line)::[\(.severity)] \(.id) \(.name)"' findings.json
+          jq -r '.[] | select(.at_threshold | not) | "::warning file=\(.file),line=\(.line)::[\(.severity)] \(.id) \(.name)"' findings.json
+
+          echo "Checkov findings: ${TOTAL} total, ${BLOCKING} at or above ${IAC_SEVERITY_THRESHOLD}"
+
+      - name: Upload SARIF to code scanning
+        uses: github/codeql-action/upload-sarif@v3
+        continue-on-error: true
+        with:
+          sarif_file: results_sarif.sarif
+          category: checkov-iac
+
+      - name: Upload scan results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: checkov-iac-results
+          path: |
+            results_json.json
+            results_sarif.sarif
+            findings.json
+          if-no-files-found: warn
+
+      - name: Enforce severity threshold
+        run: |
+          BLOCKING="${{ steps.report.outputs.blocking }}"
+          if [ "${BLOCKING}" -gt 0 ]; then
+            echo "::error::${BLOCKING} IaC finding(s) at or above ${IAC_SEVERITY_THRESHOLD} — see the job summary and code scanning alerts"
+            exit 1
+          fi
+          echo "No IaC findings at or above ${IAC_SEVERITY_THRESHOLD}"
+
+  discover-terraform:
+    name: Discover platform Terraform
+    runs-on: ubuntu-latest
+    outputs:
+      dirs: ${{ steps.find.outputs.dirs }}
+      has_terraform: ${{ steps.find.outputs.has_terraform }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Find platform-owned Terraform directories
+        id: find
+        run: |
+          set -euo pipefail
+          DIRS=$(find . -type f -name '*.tf' \
+            -not -path './test-terraform/*' \
+            -not -path './*/node_modules/*' \
+            -not -path './node_modules/*' \
+            -not -path './packages/desktop/src-tauri/target/*' \
+            -printf '%h\n' | sed 's|^\./||' | sort -u)
+
+          if [ -z "${DIRS}" ]; then
+            echo "has_terraform=false" >> "$GITHUB_OUTPUT"
+            echo "dirs=[]" >> "$GITHUB_OUTPUT"
+            echo "No platform-owned Terraform found — tfsec job will be skipped"
+            exit 0
+          fi
+
+          echo "has_terraform=true" >> "$GITHUB_OUTPUT"
+          echo "dirs=$(printf '%s\n' "${DIRS}" | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
+          echo "Terraform directories:"
+          printf '%s\n' "${DIRS}"
+
+  tfsec:
+    name: tfsec (${{ matrix.dir }})
+    needs: discover-terraform
+    if: needs.discover-terraform.outputs.has_terraform == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        dir: ${{ fromJson(needs.discover-terraform.outputs.dirs) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run tfsec
+        uses: aquasecurity/tfsec-action@v1.0.3
+        with:
+          working_directory: ${{ matrix.dir }}
+          soft_fail: true
+          format: json,sarif
+          additional_args: --out tfsec-results
+          github_token: ${{ github.token }}
+
+      - name: Report findings against severity threshold
+        id: report
+        working-directory: ${{ matrix.dir }}
+        run: |
+          set -euo pipefail
+
+          if [ ! -f tfsec-results.json ]; then
+            echo "::error::tfsec produced no JSON results for ${{ matrix.dir }}"
+            exit 1
+          fi
+
+          jq --arg threshold "${IAC_SEVERITY_THRESHOLD}" '
+            def rank($s): {"LOW":1,"MEDIUM":2,"HIGH":3,"CRITICAL":4}[($s // "" | ascii_upcase)] // 0;
+            [ (.results // [])[]
+              | { id: (.long_id // .rule_id // "unknown"),
+                  severity: ((.severity // "") | ascii_upcase),
+                  file: ((.location.filename // "") | ltrimstr("/") | ltrimstr("github/workspace/")),
+                  line: ([(.location.start_line // 1), 1] | max),
+                  description: (.description // .rule_description // "") }
+              | . + { at_threshold: (rank(.severity) >= rank($threshold)) }
+            ] | sort_by(-(rank(.severity)), .file, .line)
+          ' tfsec-results.json > tfsec-findings.json
+
+          TOTAL=$(jq 'length' tfsec-findings.json)
+          BLOCKING=$(jq '[.[] | select(.at_threshold)] | length' tfsec-findings.json)
+          echo "total=${TOTAL}" >> "$GITHUB_OUTPUT"
+          echo "blocking=${BLOCKING}" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "## IaC scan — tfsec (\`${{ matrix.dir }}\`)"
+            echo
+            echo "- Findings: **${TOTAL}**"
+            echo "- Severity threshold: **${IAC_SEVERITY_THRESHOLD}**"
+            echo "- At or above threshold: **${BLOCKING}**"
+            echo
+            if [ "$TOTAL" -gt 0 ]; then
+              echo "| Severity | Check | Location | Description |"
+              echo "| --- | --- | --- | --- |"
+              jq -r '.[0:100][] | "| \(.severity) | \(.id) | \(.file):\(.line) | \(.description) |"' tfsec-findings.json
+            else
+              echo "No failed checks."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          jq -r '.[] | select(.at_threshold) | "::error file=\(.file),line=\(.line)::[\(.severity)] \(.id) \(.description)"' tfsec-findings.json
+          jq -r '.[] | select(.at_threshold | not) | "::warning file=\(.file),line=\(.line)::[\(.severity)] \(.id) \(.description)"' tfsec-findings.json
+
+      - name: Compute artifact slug
+        id: slug
+        run: echo "value=$(echo '${{ matrix.dir }}' | tr -c '[:alnum:]' '-' | sed 's/-\+/-/g; s/^-//; s/-$//')" >> "$GITHUB_OUTPUT"
+
+      - name: Upload SARIF to code scanning
+        uses: github/codeql-action/upload-sarif@v3
+        continue-on-error: true
+        with:
+          sarif_file: ${{ matrix.dir }}/tfsec-results.sarif
+          category: tfsec-${{ steps.slug.outputs.value }}
+
+      - name: Upload scan results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tfsec-results-${{ steps.slug.outputs.value }}
+          path: |
+            ${{ matrix.dir }}/tfsec-results.json
+            ${{ matrix.dir }}/tfsec-results.sarif
+            ${{ matrix.dir }}/tfsec-findings.json
+          if-no-files-found: warn
+
+      - name: Enforce severity threshold
+        run: |
+          BLOCKING="${{ steps.report.outputs.blocking }}"
+          if [ "${BLOCKING}" -gt 0 ]; then
+            echo "::error::${BLOCKING} tfsec finding(s) at or above ${IAC_SEVERITY_THRESHOLD} in ${{ matrix.dir }}"
+            exit 1
+          fi
+          echo "No tfsec findings at or above ${IAC_SEVERITY_THRESHOLD} in ${{ matrix.dir }}"

@@ -1,0 +1,109 @@
+.overlay {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 26px;
+  background: var(--content-bg, #000);
+  z-index: 9999;
+}
+
+.inline {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 22px;
+  width: 100%;
+  min-height: 280px;
+  padding: 48px 24px;
+}
+
+.markWrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Pulsing accent halo behind the mark. */
+.glow {
+  position: absolute;
+  inset: -55% -30%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(0, 153, 255, 0.28), rgba(0, 153, 255, 0.05) 60%, transparent 75%);
+  filter: blur(6px);
+  z-index: 0;
+  pointer-events: none;
+  animation: haloPulse 2.6s ease-in-out infinite;
+}
+
+.mark {
+  position: relative;
+  z-index: 1;
+  animation: floaty 2.8s ease-in-out infinite;
+}
+
+.label {
+  font-family: var(--font-family, 'Inter', system-ui, sans-serif);
+  font-size: var(--font-size-xs, 0.6875rem);
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  background: linear-gradient(
+    90deg,
+    var(--text-ghost, rgba(255, 255, 255, 0.25)) 0%,
+    var(--text-primary, #fff) 50%,
+    var(--text-ghost, rgba(255, 255, 255, 0.25)) 100%
+  );
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shimmer 1.9s linear infinite;
+}
+
+@keyframes floaty {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+
+@keyframes haloPulse {
+  0%,
+  100% {
+    opacity: 0.5;
+    transform: scale(0.9);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mark,
+  .label,
+  .glow {
+    animation: none;
+  }
+  .label {
+    color: var(--text-secondary, #a6a6a6);
+    -webkit-text-fill-color: var(--text-secondary, #a6a6a6);
+  }
+}

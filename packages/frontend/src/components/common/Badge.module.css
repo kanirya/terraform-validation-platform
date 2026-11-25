@@ -1,0 +1,22 @@
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-full);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  line-height: 1.4;
+  white-space: nowrap;
+  background: var(--frosted);
+  color: var(--text-primary);
+}
+
+.sm {
+  padding: 1px var(--space-1);
+  font-size: 0.625rem;
+}
+
+.md {
+  padding: 2px var(--space-2);
+  font-size: var(--font-size-xs);
+}

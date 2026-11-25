@@ -1,0 +1,49 @@
+.statusBar {
+  display: flex;
+  align-items: center;
+  background: #007acc;
+  color: #ffffff;
+  padding: 0 10px;
+  font-size: 12px;
+  height: 24px;
+  gap: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.statusLeft {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow: hidden;
+}
+
+.filePath {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.statusRight {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-shrink: 0;
+}
+
+.statusItem {
+  cursor: default;
+}
+
+.saveStatus {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.saveDot {
+  color: #e2c08d;
+}

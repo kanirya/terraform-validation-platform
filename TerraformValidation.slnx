@@ -1,0 +1,18 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/TerraformValidation.Api/TerraformValidation.Api.csproj" />
+    <Project Path="src/TerraformValidation.AppHost/TerraformValidation.AppHost.csproj" />
+    <Project Path="src/TerraformValidation.Application/TerraformValidation.Application.csproj" />
+    <Project Path="src/TerraformValidation.Domain/TerraformValidation.Domain.csproj" />
+    <Project Path="src/TerraformValidation.Infrastructure/TerraformValidation.Infrastructure.csproj" />
+    <Project Path="src/TerraformValidation.Workers/TerraformValidation.Workers.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/TerraformValidation.IntegrationTests/TerraformValidation.IntegrationTests.csproj" />
+    <Project Path="tests/TerraformValidation.PropertyTests/TerraformValidation.PropertyTests.csproj" />
+    <Project Path="tests/TerraformValidation.UnitTests/TerraformValidation.UnitTests.csproj" />
+    <Project Path="tests/TerraformValidation.Tests.Integration/TerraformValidation.Tests.Integration.csproj" />
+    <Project Path="tests/TerraformValidation.Tests.Property/TerraformValidation.Tests.Property.csproj" />
+    <Project Path="tests/TerraformValidation.Tests.Unit/TerraformValidation.Tests.Unit.csproj" />
+  </Folder>
+</Solution>

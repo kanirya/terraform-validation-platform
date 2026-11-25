@@ -1,0 +1,112 @@
+.container {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.entry {
+  border: none;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  box-shadow: var(--shadow-ring);
+}
+
+.entryHeader {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  background: var(--frosted);
+  cursor: pointer;
+  border: none;
+  width: 100%;
+  font-family: inherit;
+  font-size: var(--font-size-sm);
+  text-align: left;
+  color: var(--text-primary);
+  transition: background var(--transition-fast);
+}
+
+.entryHeader:hover {
+  background: var(--frosted-hover);
+}
+
+.changeIndicator {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-full);
+  flex-shrink: 0;
+}
+
+.create { background: var(--color-success); }
+.update { background: var(--color-warning); }
+.destroy { background: var(--color-error); }
+
+.address {
+  font-weight: var(--font-weight-medium);
+  color: var(--text-primary);
+  flex: 1;
+}
+
+.resourceType {
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.changeLabel {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  text-transform: uppercase;
+}
+
+.createLabel { color: var(--color-success); }
+.updateLabel { color: var(--color-warning); }
+.destroyLabel { color: var(--color-error); }
+
+.expandIcon {
+  color: var(--text-muted);
+  transition: transform var(--transition-fast);
+}
+
+.expandIconOpen {
+  transform: rotate(90deg);
+}
+
+.diff {
+  padding: var(--space-3) var(--space-4);
+  font-size: var(--font-size-sm);
+  border-top: 1px solid var(--border-color);
+  background: var(--surface-bg);
+}
+
+.diffRow {
+  display: flex;
+  gap: var(--space-2);
+  padding: var(--space-1) 0;
+  font-family: monospace;
+  font-size: var(--font-size-xs);
+}
+
+.added {
+  background: rgba(46, 182, 125, 0.1);
+  color: var(--color-success);
+}
+
+.removed {
+  background: rgba(229, 72, 77, 0.1);
+  color: var(--color-error);
+}
+
+.changed {
+  background: rgba(236, 178, 46, 0.1);
+  color: var(--color-warning);
+}
+
+.attrKey {
+  font-weight: var(--font-weight-medium);
+  min-width: 150px;
+}
+
+.attrValue {
+  word-break: break-all;
+}

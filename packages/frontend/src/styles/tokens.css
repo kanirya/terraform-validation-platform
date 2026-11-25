@@ -1,0 +1,297 @@
+:root {
+  /* === FRAMER-INSPIRED DESIGN SYSTEM === */
+
+  /* Sidebar */
+  --sidebar-bg: #000000;
+  --sidebar-text: #ffffff;
+  --sidebar-text-muted: #a6a6a6;
+  --sidebar-hover: rgba(255, 255, 255, 0.06);
+  --sidebar-active: rgba(0, 153, 255, 0.15);
+  --sidebar-width: 260px;
+  --sidebar-collapsed-width: 64px;
+  --sidebar-border: rgba(255, 255, 255, 0.08);
+
+  /* Content — Pure black void */
+  --content-bg: #000000;
+  --surface-bg: #090909;
+  --surface-elevated: #111111;
+  --border-color: rgba(255, 255, 255, 0.08);
+  --border-subtle: rgba(255, 255, 255, 0.04);
+
+  /* Text — White on void */
+  --text-primary: #ffffff;
+  --text-secondary: #a6a6a6;
+  --text-muted: rgba(255, 255, 255, 0.4);
+  --text-ghost: rgba(255, 255, 255, 0.25);
+
+  /* Framer Blue — the sole accent */
+  --accent: #0099ff;
+  --accent-hover: #33adff;
+  --accent-muted: rgba(0, 153, 255, 0.15);
+  --accent-ring: rgba(0, 153, 255, 0.15) 0px 0px 0px 1px;
+
+  /* Semantic colors */
+  --color-success: #2EB67D;
+  --color-warning: #ECB22E;
+  --color-error: #E5484D;
+  --color-info: #0099ff;
+  --color-neutral: #a6a6a6;
+
+  /* Status badge backgrounds */
+  --badge-success-bg: rgba(46, 182, 125, 0.15);
+  --badge-warning-bg: rgba(236, 178, 46, 0.15);
+  --badge-error-bg: rgba(229, 72, 77, 0.15);
+  --badge-info-bg: rgba(0, 153, 255, 0.15);
+  --badge-neutral-bg: rgba(166, 166, 166, 0.1);
+
+  /* Frosted glass surfaces */
+  --frosted: rgba(255, 255, 255, 0.06);
+  --frosted-hover: rgba(255, 255, 255, 0.1);
+  --frosted-active: rgba(255, 255, 255, 0.14);
+
+  /* Typography — Inter + tight tracking */
+  --font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  --font-display: 'Inter', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
+  --font-size-xs: 0.6875rem;
+  --font-size-sm: 0.8125rem;
+  --font-size-base: 0.875rem;
+  --font-size-md: 1rem;
+  --font-size-lg: 1.125rem;
+  --font-size-xl: 1.25rem;
+  --font-size-2xl: 1.5rem;
+  --font-size-3xl: 2rem;
+  --font-size-4xl: 2.5rem;
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+  --letter-tight: -0.02em;
+  --letter-tighter: -0.04em;
+  --letter-display: -0.05em;
+
+  /* Spacing (8px base) */
+  --space-0: 0px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+  --space-20: 80px;
+
+  /* Border radius — pill-forward */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-2xl: 20px;
+  --radius-pill: 100px;
+  --radius-full: 9999px;
+
+  /* Shadows — inverted for dark theme */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.5);
+  --shadow-lg: 0 10px 30px rgba(0, 0, 0, 0.6);
+  --shadow-ring: rgba(0, 153, 255, 0.15) 0px 0px 0px 1px;
+  --shadow-ring-hover: rgba(0, 153, 255, 0.3) 0px 0px 0px 1px;
+  --shadow-elevated: rgba(255, 255, 255, 0.05) 0px 0.5px 0px 0.5px, rgba(0, 0, 0, 0.4) 0px 10px 30px;
+  --shadow-glow: 0 0 20px rgba(0, 153, 255, 0.1);
+
+  /* Transitions */
+  --transition-fast: 150ms ease;
+  --transition-normal: 200ms ease;
+  --transition-slow: 300ms ease;
+  --transition-spring: 300ms cubic-bezier(0.34, 1.56, 0.64, 1);
+
+  /* Layout */
+  --header-height: 56px;
+  --max-width: 1200px;
+}
+
+/* ============================================================================
+ * THEMING — light / dark palettes (Requirements 19.1, 19.2, 19.3)
+ *
+ * All surfaces are styled via the Design Tokens above. The palette-specific color
+ * tokens are (re)declared per theme so that setting `data-theme` on <html> flips
+ * every component consistently. The default `:root` palette (declared above) is
+ * dark; the OS-preference block below applies a light palette when the user has
+ * not chosen a theme (i.e. no `data-theme` attribute is present).
+ * ==========================================================================*/
+
+/* Shared token set used by both the explicit dark theme and the OS default. */
+:root,
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}
+
+:root[data-theme='dark'] {
+  --sidebar-bg: #000000;
+  --sidebar-text: #ffffff;
+  --sidebar-text-muted: #a6a6a6;
+  --sidebar-hover: rgba(255, 255, 255, 0.06);
+  --sidebar-active: rgba(0, 153, 255, 0.15);
+  --sidebar-border: rgba(255, 255, 255, 0.08);
+
+  --content-bg: #000000;
+  --surface-bg: #090909;
+  --surface-elevated: #111111;
+  --border-color: rgba(255, 255, 255, 0.08);
+  --border-subtle: rgba(255, 255, 255, 0.04);
+
+  --text-primary: #ffffff;
+  --text-secondary: #a6a6a6;
+  --text-muted: rgba(255, 255, 255, 0.4);
+  --text-ghost: rgba(255, 255, 255, 0.25);
+
+  --accent: #0099ff;
+  --accent-hover: #33adff;
+  --accent-muted: rgba(0, 153, 255, 0.15);
+
+  --color-success: #2eb67d;
+  --color-warning: #ecb22e;
+  --color-error: #e5484d;
+  --color-info: #0099ff;
+  --color-neutral: #a6a6a6;
+
+  --badge-success-bg: rgba(46, 182, 125, 0.15);
+  --badge-warning-bg: rgba(236, 178, 46, 0.15);
+  --badge-error-bg: rgba(229, 72, 77, 0.15);
+  --badge-info-bg: rgba(0, 153, 255, 0.15);
+  --badge-neutral-bg: rgba(166, 166, 166, 0.1);
+
+  --frosted: rgba(255, 255, 255, 0.06);
+  --frosted-hover: rgba(255, 255, 255, 0.1);
+  --frosted-active: rgba(255, 255, 255, 0.14);
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.5);
+  --shadow-lg: 0 10px 30px rgba(0, 0, 0, 0.6);
+  --shadow-elevated: rgba(255, 255, 255, 0.05) 0px 0.5px 0px 0.5px, rgba(0, 0, 0, 0.4) 0px 10px 30px;
+
+  /* Legacy aliases (used by index.css / older components) */
+  --color-bg: #000000;
+  --color-surface: #090909;
+  --color-border: rgba(255, 255, 255, 0.08);
+  --color-text: #ffffff;
+  --color-text-secondary: #a6a6a6;
+  --color-primary: #0099ff;
+}
+
+/* Light palette. Colors are chosen so text/background pairings meet WCAG AA (>= 4.5:1). */
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  --sidebar-bg: #f7f8fa;
+  --sidebar-text: #1a1a1a;
+  --sidebar-text-muted: #57606a;
+  --sidebar-hover: rgba(0, 0, 0, 0.04);
+  --sidebar-active: rgba(0, 105, 194, 0.12);
+  --sidebar-border: rgba(0, 0, 0, 0.1);
+
+  --content-bg: #ffffff;
+  --surface-bg: #f7f8fa;
+  --surface-elevated: #ffffff;
+  --border-color: rgba(0, 0, 0, 0.12);
+  --border-subtle: rgba(0, 0, 0, 0.06);
+
+  --text-primary: #1a1a1a;
+  --text-secondary: #4b5563;
+  --text-muted: rgba(0, 0, 0, 0.5);
+  --text-ghost: rgba(0, 0, 0, 0.3);
+
+  --accent: #0069c2;
+  --accent-hover: #0052a3;
+  --accent-muted: rgba(0, 105, 194, 0.12);
+
+  --color-success: #1a7f4b;
+  --color-warning: #8a6100;
+  --color-error: #c8202a;
+  --color-info: #0069c2;
+  --color-neutral: #57606a;
+
+  --badge-success-bg: rgba(26, 127, 75, 0.12);
+  --badge-warning-bg: rgba(138, 97, 0, 0.12);
+  --badge-error-bg: rgba(200, 32, 42, 0.12);
+  --badge-info-bg: rgba(0, 105, 194, 0.12);
+  --badge-neutral-bg: rgba(87, 96, 106, 0.1);
+
+  --frosted: rgba(0, 0, 0, 0.04);
+  --frosted-hover: rgba(0, 0, 0, 0.07);
+  --frosted-active: rgba(0, 0, 0, 0.1);
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.08);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.1);
+  --shadow-lg: 0 10px 30px rgba(0, 0, 0, 0.12);
+  --shadow-elevated: rgba(0, 0, 0, 0.04) 0px 0.5px 0px 0.5px, rgba(0, 0, 0, 0.12) 0px 10px 30px;
+
+  /* Legacy aliases (used by index.css / older components) */
+  --color-bg: #ffffff;
+  --color-surface: #f7f8fa;
+  --color-border: rgba(0, 0, 0, 0.12);
+  --color-text: #1a1a1a;
+  --color-text-secondary: #4b5563;
+  --color-primary: #0069c2;
+}
+
+/* OS-preference default (Requirement 19.2): apply the light palette only when the
+ * user has not made an explicit choice (no data-theme attribute present). */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    color-scheme: light;
+
+    --sidebar-bg: #f7f8fa;
+    --sidebar-text: #1a1a1a;
+    --sidebar-text-muted: #57606a;
+    --sidebar-hover: rgba(0, 0, 0, 0.04);
+    --sidebar-active: rgba(0, 105, 194, 0.12);
+    --sidebar-border: rgba(0, 0, 0, 0.1);
+
+    --content-bg: #ffffff;
+    --surface-bg: #f7f8fa;
+    --surface-elevated: #ffffff;
+    --border-color: rgba(0, 0, 0, 0.12);
+    --border-subtle: rgba(0, 0, 0, 0.06);
+
+    --text-primary: #1a1a1a;
+    --text-secondary: #4b5563;
+    --text-muted: rgba(0, 0, 0, 0.5);
+    --text-ghost: rgba(0, 0, 0, 0.3);
+
+    --accent: #0069c2;
+    --accent-hover: #0052a3;
+    --accent-muted: rgba(0, 105, 194, 0.12);
+
+    --color-success: #1a7f4b;
+    --color-warning: #8a6100;
+    --color-error: #c8202a;
+    --color-info: #0069c2;
+    --color-neutral: #57606a;
+
+    --badge-success-bg: rgba(26, 127, 75, 0.12);
+    --badge-warning-bg: rgba(138, 97, 0, 0.12);
+    --badge-error-bg: rgba(200, 32, 42, 0.12);
+    --badge-info-bg: rgba(0, 105, 194, 0.12);
+    --badge-neutral-bg: rgba(87, 96, 106, 0.1);
+
+    --frosted: rgba(0, 0, 0, 0.04);
+    --frosted-hover: rgba(0, 0, 0, 0.07);
+    --frosted-active: rgba(0, 0, 0, 0.1);
+
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.08);
+    --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.1);
+    --shadow-lg: 0 10px 30px rgba(0, 0, 0, 0.12);
+    --shadow-elevated: rgba(0, 0, 0, 0.04) 0px 0.5px 0px 0.5px, rgba(0, 0, 0, 0.12) 0px 10px 30px;
+
+    --color-bg: #ffffff;
+    --color-surface: #f7f8fa;
+    --color-border: rgba(0, 0, 0, 0.12);
+    --color-text: #1a1a1a;
+    --color-text-secondary: #4b5563;
+    --color-primary: #0069c2;
+  }
+}

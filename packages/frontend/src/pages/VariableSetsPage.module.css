@@ -1,0 +1,13 @@
+.page { padding: 24px 32px; }
+.header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 24px; }
+.title { font-size: 20px; font-weight: 600; color: var(--text-primary); }
+.table { width: 100%; border-collapse: collapse; }
+.table th { text-align: left; padding: 10px 12px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-secondary); border-bottom: 1px solid rgba(255,255,255,0.06); }
+.table td { padding: 12px; font-size: 13px; color: var(--text-primary); border-bottom: 1px solid rgba(255,255,255,0.04); }
+.table tr:hover td { background: rgba(255,255,255,0.02); }
+.scopeBadge { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 500; background: rgba(99,102,241,0.15); color: #818cf8; }
+.actions { display: flex; gap: 8px; }
+.deleteBtn { background: none; border: none; color: #ef4444; cursor: pointer; font-size: 12px; padding: 4px 8px; border-radius: 4px; }
+.deleteBtn:hover { background: rgba(239,68,68,0.1); }
+.nameLink { color: var(--text-primary); text-decoration: none; font-weight: 500; }
+.nameLink:hover { color: #818cf8; }

@@ -1,0 +1,150 @@
+name: CodeQL SAST
+
+# Static application security testing (Requirement 17.1) with threshold
+# reporting of findings in the pipeline results (Requirement 17.6).
+
+on:
+  pull_request:
+    branches: [main, develop]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  # Minimum CodeQL `security-severity` score that is reported as a pipeline
+  # failure. 7.0 == high, 9.0 == critical, 4.0 == medium, 0.1 == any severity.
+  CODEQL_SEVERITY_THRESHOLD: '7.0'
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: csharp
+            build-mode: manual
+          - language: javascript-typescript
+            build-mode: none
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+          config: |
+            queries:
+              - uses: security-extended
+            paths-ignore:
+              - '**/node_modules'
+              - '**/bin'
+              - '**/obj'
+              - '**/dist'
+              - '**/target'
+              - 'packages/frontend/dist'
+              - 'packages/desktop/src-tauri/gen'
+
+      - name: Set up .NET
+        if: matrix.language == 'csharp'
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Build platform source
+        if: matrix.language == 'csharp'
+        run: |
+          dotnet restore
+          dotnet build --no-restore --configuration Release
+
+      - name: Perform CodeQL analysis
+        id: codeql
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: /language:${{ matrix.language }}
+          output: codeql-results
+
+      - name: Report findings at or above severity threshold
+        if: always() && steps.codeql.outcome != 'skipped'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          THRESHOLD="${CODEQL_SEVERITY_THRESHOLD}"
+          FINDINGS=0
+
+          shopt -s nullglob
+          SARIF_FILES=(codeql-results/*.sarif)
+          if [ ${#SARIF_FILES[@]} -eq 0 ]; then
+            echo "::error::No CodeQL SARIF results were produced for ${{ matrix.language }}"
+            exit 1
+          fi
+
+          {
+            echo "## CodeQL (${{ matrix.language }})"
+            echo ""
+            echo "Severity threshold: \`${THRESHOLD}\` (CodeQL security-severity)"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          for SARIF in "${SARIF_FILES[@]}"; do
+            # Build a ruleId -> security-severity map from driver + extension rules,
+            # then emit every result at or above the configured threshold.
+            jq -r --argjson threshold "${THRESHOLD}" '
+              [ .runs[]
+                | ( [ ( [ (.tool.driver.rules // [])[] ]
+                        + [ (.tool.extensions // [])[] | (.rules // [])[] ] )[]
+                      | { key: .id,
+                          value: ((.properties["security-severity"] // "0") | tonumber) } ]
+                    | from_entries ) as $severity
+                | (.results // [])[]
+                | { rule: (.ruleId // "unknown"),
+                    severity: ($severity[(.ruleId // "unknown")] // 0),
+                    message: (.message.text // "CodeQL finding"),
+                    file: (.locations[0].physicalLocation.artifactLocation.uri // "unknown"),
+                    line: (.locations[0].physicalLocation.region.startLine // 1) }
+              ]
+              | map(select(.severity >= $threshold))
+              | .[]
+              | "\(.file)\t\(.line)\t\(.rule)\t\(.severity)\t\(.message | gsub("[\r\n]+"; " "))"
+            ' "$SARIF" > threshold-findings.tsv
+
+            while IFS=$'\t' read -r FILE LINE RULE SEVERITY MESSAGE; do
+              if [ -z "${RULE:-}" ]; then
+                continue
+              fi
+              FINDINGS=$((FINDINGS + 1))
+              echo "::error file=${FILE},line=${LINE},title=CodeQL ${RULE} (severity ${SEVERITY})::${MESSAGE}"
+              echo "- \`${FILE}:${LINE}\` — **${RULE}** (severity ${SEVERITY}): ${MESSAGE}" >> "$GITHUB_STEP_SUMMARY"
+            done < threshold-findings.tsv
+          done
+
+          if [ "$FINDINGS" -gt 0 ]; then
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "**${FINDINGS} finding(s) at or above the severity threshold.**" >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::CodeQL reported ${FINDINGS} ${{ matrix.language }} finding(s) at or above severity ${THRESHOLD}"
+            exit 1
+          fi
+
+          echo "No findings at or above severity ${THRESHOLD}." >> "$GITHUB_STEP_SUMMARY"
+          echo "CodeQL (${{ matrix.language }}): no findings at or above severity ${THRESHOLD}"
+
+      - name: Upload SARIF results as build artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: codeql-sarif-${{ matrix.language }}
+          path: codeql-results/*.sarif
+          if-no-files-found: warn
+          retention-days: 14

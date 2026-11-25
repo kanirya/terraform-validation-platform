@@ -1,0 +1,17 @@
+# Pin the Rust toolchain for the Tauri desktop crate to the MSVC host triple.
+#
+# Why MSVC and not GNU:
+#   The GNU (`*-pc-windows-gnu`) toolchain compiles the Windows resource file
+#   (icon / version info) with GNU `windres`, which cannot handle build paths
+#   that contain spaces (e.g. "C:\Creative Work\TF AWS semulation\...").
+#   That failure is unrelated to our code and blocks `tauri build`/`tauri dev`
+#   in the existing directory layout.
+#
+#   The MSVC (`*-pc-windows-msvc`) toolchain uses the Microsoft resource
+#   compiler (`rc.exe`) instead of GNU `windres`, which handles spaces in
+#   paths correctly. Pinning the channel here forces rustup to select MSVC
+#   for this crate regardless of the machine's global default.
+#
+# See BUILD.md in this crate for prerequisites and verification notes.
+[toolchain]
+channel = "stable-x86_64-pc-windows-msvc"

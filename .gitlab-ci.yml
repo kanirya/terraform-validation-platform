@@ -1,0 +1,82 @@
+stages:
+  - validate
+
+variables:
+  TFVP_ENVIRONMENT: ${TFVP_ENVIRONMENT:-dev}
+
+terraform-validation:
+  stage: validate
+  image: curlimages/curl:latest
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  script:
+    - |
+      # Trigger validation run
+      RESPONSE=$(curl -sf -X POST "${TFVP_API_URL}/api/v1/runs" \
+        -H "Authorization: Bearer ${TFVP_API_TOKEN}" \
+        -H "Content-Type: application/json" \
+        -d "{
+          \"environment\": \"${TFVP_ENVIRONMENT}\",
+          \"mode\": \"PlanOnly\",
+          \"sourceRef\": {
+            \"repository\": \"${CI_PROJECT_PATH}\",
+            \"commitSha\": \"${CI_COMMIT_SHA}\"
+          },
+          \"initiatedBy\": \"gitlab-ci\"
+        }")
+      RUN_ID=$(echo "$RESPONSE" | jq -r '.runId')
+      echo "Triggered run: ${RUN_ID}"
+
+    - |
+      # Poll for result
+      MAX_ATTEMPTS=60
+      POLL_INTERVAL=10
+      STATUS=""
+
+      for i in $(seq 1 $MAX_ATTEMPTS); do
+        RESULT=$(curl -sf "${TFVP_API_URL}/api/v1/runs/${RUN_ID}" \
+          -H "Authorization: Bearer ${TFVP_API_TOKEN}")
+        STATUS=$(echo "$RESULT" | jq -r '.status')
+        echo "Attempt ${i}/${MAX_ATTEMPTS}: status=${STATUS}"
+
+        case "$STATUS" in
+          Success|Failed|TimedOut|Cancelled) break ;;
+        esac
+
+        if [ "$i" -eq "$MAX_ATTEMPTS" ]; then
+          echo "Timed out waiting for run to complete"
+          exit 1
+        fi
+
+        sleep $POLL_INTERVAL
+      done
+
+    - |
+      # Fetch report and evaluate
+      REPORT=$(curl -sf "${TFVP_API_URL}/api/v1/runs/${RUN_ID}/report" \
+        -H "Authorization: Bearer ${TFVP_API_TOKEN}")
+      echo "$REPORT" | jq .
+
+      VIOLATIONS=$(echo "$REPORT" | jq '.policyViolations | length // 0')
+      HIGH_RISK=$(echo "$REPORT" | jq '[.riskClassifications[]? | select(.riskLevel == "High")] | length')
+
+      echo "Run status: ${STATUS}"
+      echo "Policy violations: ${VIOLATIONS}"
+      echo "High risk changes: ${HIGH_RISK}"
+
+      if [ "$STATUS" != "Success" ]; then
+        echo "Terraform validation failed with status: ${STATUS}"
+        exit 1
+      fi
+
+      if [ "$VIOLATIONS" -gt 0 ]; then
+        echo "${VIOLATIONS} policy violation(s) detected — merge blocked"
+        exit 1
+      fi
+
+      if [ "$HIGH_RISK" -gt 0 ]; then
+        echo "${HIGH_RISK} high-risk change(s) detected — merge blocked"
+        exit 1
+      fi
+
+      echo "Terraform validation passed"

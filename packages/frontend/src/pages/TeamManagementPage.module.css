@@ -1,0 +1,41 @@
+.page { width: 100%; }
+.header { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--space-5); }
+.title { font-size: var(--font-size-2xl); font-weight: var(--font-weight-bold); letter-spacing: var(--letter-tighter); margin: 0; }
+.loading { color: var(--text-muted); padding: var(--space-4); }
+.empty { color: var(--text-muted); font-size: var(--font-size-sm); padding: var(--space-4); text-align: center; }
+
+.layout { display: grid; grid-template-columns: 280px 1fr; gap: var(--space-4); min-height: 400px; }
+.teamList { display: flex; flex-direction: column; gap: var(--space-1); }
+.teamCard { display: flex; flex-direction: column; padding: var(--space-3); border: 1px solid var(--border-color); border-radius: var(--radius-md); background: transparent; cursor: pointer; text-align: left; font-family: var(--font-family); transition: all var(--transition-fast); }
+.teamCard:hover { background: var(--frosted); box-shadow: var(--shadow-ring-hover); }
+.teamCardActive { background: var(--accent-muted); border-color: var(--accent); }
+.teamName { font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold); color: var(--text-primary); }
+.teamMeta { font-size: 10px; color: var(--text-muted); margin-top: 2px; }
+
+.teamDetail { background: var(--surface-bg); border-radius: var(--radius-lg); box-shadow: var(--shadow-ring); padding: var(--space-5); }
+.detailHeader { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--space-3); }
+.detailHeader h2 { font-size: var(--font-size-lg); margin: 0; }
+.detailDesc { font-size: var(--font-size-sm); color: var(--text-secondary); margin: 0 0 var(--space-4); }
+.deleteBtn { padding: var(--space-1) var(--space-3); border: 1px solid rgba(229,72,77,0.3); border-radius: var(--radius-pill); background: transparent; color: var(--color-error); font-size: var(--font-size-xs); cursor: pointer; font-family: var(--font-family); }
+.noSelection { color: var(--text-muted); text-align: center; padding: var(--space-10); }
+
+.sectionTitle { font-size: var(--font-size-xs); font-weight: var(--font-weight-semibold); color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.05em; margin: var(--space-4) 0 var(--space-2); }
+
+.memberList, .accessList { display: flex; flex-direction: column; gap: var(--space-1); }
+.memberRow, .accessRow { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-3); border: 1px solid var(--border-color); border-radius: var(--radius-sm); font-size: var(--font-size-xs); }
+.memberName { font-weight: var(--font-weight-semibold); color: var(--text-primary); min-width: 120px; }
+.memberEmail { color: var(--text-muted); flex: 1; }
+.memberRole { color: var(--accent); background: var(--accent-muted); padding: 1px var(--space-2); border-radius: var(--radius-full); font-size: 10px; }
+.wsName { font-family: var(--font-mono); color: var(--text-primary); min-width: 150px; }
+.wsLevel { color: var(--text-muted); min-width: 60px; }
+.permBadges { display: flex; gap: var(--space-1); flex-wrap: wrap; }
+.permBadge { font-size: 9px; padding: 1px var(--space-1); border-radius: var(--radius-sm); background: var(--frosted); color: var(--text-secondary); }
+
+.form { display: flex; flex-direction: column; gap: var(--space-3); min-width: 350px; }
+.field { display: flex; flex-direction: column; gap: var(--space-1); }
+.field label { font-size: var(--font-size-xs); font-weight: var(--font-weight-semibold); color: var(--text-secondary); text-transform: uppercase; }
+.field input { padding: var(--space-2) var(--space-3); border: 1px solid var(--border-color); border-radius: var(--radius-md); background: var(--frosted); color: var(--text-primary); font-size: var(--font-size-sm); font-family: var(--font-family); }
+.field input:focus { outline: none; border-color: var(--accent); }
+.formActions { display: flex; justify-content: flex-end; gap: var(--space-2); padding-top: var(--space-2); }
+
+@media (max-width: 768px) { .layout { grid-template-columns: 1fr; } }

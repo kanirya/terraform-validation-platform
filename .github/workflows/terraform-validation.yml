@@ -1,0 +1,110 @@
+name: Terraform Validation
+
+on:
+  pull_request:
+    branches: [main, develop]
+
+env:
+  TFVP_API_URL: ${{ vars.TFVP_API_URL || 'http://localhost:5000' }}
+  TFVP_API_TOKEN: ${{ secrets.TFVP_API_TOKEN }}
+  TFVP_ENVIRONMENT: ${{ vars.TFVP_ENVIRONMENT || 'dev' }}
+
+jobs:
+  validate:
+    name: Terraform Validation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Trigger validation run
+        id: trigger
+        run: |
+          RESPONSE=$(curl -sf -X POST "${TFVP_API_URL}/api/v1/runs" \
+            -H "Authorization: Bearer ${TFVP_API_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d "{
+              \"environment\": \"${TFVP_ENVIRONMENT}\",
+              \"mode\": \"PlanOnly\",
+              \"sourceRef\": {
+                \"repository\": \"${GITHUB_REPOSITORY}\",
+                \"commitSha\": \"${GITHUB_SHA}\"
+              },
+              \"initiatedBy\": \"github-actions\"
+            }")
+          RUN_ID=$(echo "$RESPONSE" | jq -r '.runId')
+          echo "run_id=${RUN_ID}" >> "$GITHUB_OUTPUT"
+          echo "Triggered run: ${RUN_ID}"
+
+      - name: Poll for result
+        id: poll
+        run: |
+          RUN_ID="${{ steps.trigger.outputs.run_id }}"
+          MAX_ATTEMPTS=60
+          POLL_INTERVAL=10
+
+          for i in $(seq 1 $MAX_ATTEMPTS); do
+            RESULT=$(curl -sf "${TFVP_API_URL}/api/v1/runs/${RUN_ID}" \
+              -H "Authorization: Bearer ${TFVP_API_TOKEN}")
+
+            STATUS=$(echo "$RESULT" | jq -r '.status')
+            echo "Attempt ${i}/${MAX_ATTEMPTS}: status=${STATUS}"
+
+            case "$STATUS" in
+              Success|Failed|TimedOut|Cancelled)
+                echo "status=${STATUS}" >> "$GITHUB_OUTPUT"
+                echo "result=${RESULT}" >> "$GITHUB_OUTPUT"
+                break
+                ;;
+            esac
+
+            if [ "$i" -eq "$MAX_ATTEMPTS" ]; then
+              echo "Timed out waiting for run to complete"
+              exit 1
+            fi
+
+            sleep $POLL_INTERVAL
+          done
+
+      - name: Fetch report
+        id: report
+        run: |
+          RUN_ID="${{ steps.trigger.outputs.run_id }}"
+          REPORT=$(curl -sf "${TFVP_API_URL}/api/v1/runs/${RUN_ID}/report" \
+            -H "Authorization: Bearer ${TFVP_API_TOKEN}")
+          echo "$REPORT" | jq .
+
+          # Check for policy violations
+          VIOLATIONS=$(echo "$REPORT" | jq '.policyViolations | length // 0')
+          echo "policy_violations=${VIOLATIONS}" >> "$GITHUB_OUTPUT"
+
+          # Check for high risk
+          HIGH_RISK=$(echo "$REPORT" | jq '[.riskClassifications[]? | select(.riskLevel == "High")] | length')
+          echo "high_risk_count=${HIGH_RISK}" >> "$GITHUB_OUTPUT"
+
+      - name: Evaluate result
+        run: |
+          STATUS="${{ steps.poll.outputs.status }}"
+          VIOLATIONS="${{ steps.report.outputs.policy_violations }}"
+          HIGH_RISK="${{ steps.report.outputs.high_risk_count }}"
+
+          echo "Run status: ${STATUS}"
+          echo "Policy violations: ${VIOLATIONS}"
+          echo "High risk changes: ${HIGH_RISK}"
+
+          if [ "$STATUS" != "Success" ]; then
+            echo "::error::Terraform validation failed with status: ${STATUS}"
+            exit 1
+          fi
+
+          if [ "$VIOLATIONS" -gt 0 ]; then
+            echo "::error::${VIOLATIONS} policy violation(s) detected — merge blocked"
+            exit 1
+          fi
+
+          if [ "$HIGH_RISK" -gt 0 ]; then
+            echo "::error::${HIGH_RISK} high-risk change(s) detected — merge blocked"
+            exit 1
+          fi
+
+          echo "Terraform validation passed"

@@ -1,0 +1,211 @@
+.page {
+  width: 100%;
+}
+
+.wsHeader {
+  margin-bottom: var(--space-6);
+}
+
+.wsName {
+  font-size: var(--font-size-2xl);
+  font-weight: var(--font-weight-bold);
+  color: var(--text-primary);
+  margin: 0 0 var(--space-1) 0;
+  letter-spacing: var(--letter-tighter);
+}
+
+.wsDesc {
+  color: var(--text-secondary);
+  font-size: var(--font-size-base);
+  margin: 0;
+}
+
+.overviewGrid {
+  display: grid;
+  grid-template-columns: 1fr 300px;
+  gap: var(--space-6);
+}
+
+@media (max-width: 767px) {
+  .overviewGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.summaryCard {
+  background: var(--surface-bg);
+  border: none;
+  border-radius: var(--radius-lg);
+  padding: var(--space-4);
+  margin-bottom: var(--space-4);
+  box-shadow: var(--shadow-ring);
+}
+
+.summaryTitle {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin: 0 0 var(--space-3) 0;
+}
+
+.summaryRow {
+  display: flex;
+  justify-content: space-between;
+  padding: var(--space-2) 0;
+  font-size: var(--font-size-base);
+  border-bottom: 1px solid var(--border-color);
+}
+
+.summaryRow:last-child {
+  border-bottom: none;
+}
+
+.summaryLabel {
+  color: var(--text-secondary);
+}
+
+.summaryValue {
+  color: var(--text-primary);
+  font-weight: var(--font-weight-medium);
+}
+
+.lockIndicator {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  background: var(--badge-warning-bg);
+  border-radius: var(--radius-md);
+  font-size: var(--font-size-sm);
+  color: var(--color-warning);
+  margin-bottom: var(--space-4);
+}
+
+.metaSidebar {
+  background: var(--surface-bg);
+  border: none;
+  border-radius: var(--radius-lg);
+  padding: var(--space-4);
+  box-shadow: var(--shadow-ring);
+}
+
+.metaRow {
+  display: flex;
+  justify-content: space-between;
+  padding: var(--space-2) 0;
+  font-size: var(--font-size-sm);
+  border-bottom: 1px solid var(--border-color);
+  color: var(--text-secondary);
+}
+
+.metaRow:last-child {
+  border-bottom: none;
+}
+
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+}
+
+.tag {
+  font-size: var(--font-size-xs);
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--frosted);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-color);
+}
+
+.placeholder {
+  padding: var(--space-8);
+  text-align: center;
+  color: var(--text-muted);
+}
+
+/* Danger Zone */
+.dangerZone { border: 1px solid rgba(229, 72, 77, 0.3); border-radius: var(--radius-lg); overflow: hidden; }
+.dangerTitle { font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold); color: var(--color-error); padding: var(--space-3) var(--space-4); background: rgba(229, 72, 77, 0.06); border-bottom: 1px solid rgba(229, 72, 77, 0.2); margin: 0; }
+.dangerRow { display: flex; align-items: center; justify-content: space-between; padding: var(--space-4); gap: var(--space-4); }
+.dangerRow strong { font-size: var(--font-size-sm); color: var(--text-primary); }
+.dangerDesc { font-size: var(--font-size-xs); color: var(--text-muted); margin: var(--space-1) 0 0; }
+.dangerBtn { padding: var(--space-2) var(--space-4); border-radius: var(--radius-pill); border: 1px solid rgba(229, 72, 77, 0.4); background: transparent; color: var(--color-error); font-size: var(--font-size-xs); cursor: pointer; font-family: var(--font-family); font-weight: var(--font-weight-semibold); transition: all var(--transition-fast); white-space: nowrap; }
+.dangerBtn:hover { background: rgba(229, 72, 77, 0.1); }
+
+.deleteConfirm { padding: var(--space-4); }
+.deleteWarning { font-size: var(--font-size-sm); color: var(--color-error); margin: 0 0 var(--space-3); line-height: 1.5; }
+.deletePrompt { font-size: var(--font-size-sm); color: var(--text-secondary); margin: 0 0 var(--space-2); }
+.deleteInput { width: 100%; padding: var(--space-2) var(--space-3); border: 1px solid rgba(229, 72, 77, 0.3); border-radius: var(--radius-md); background: var(--frosted); color: var(--text-primary); font-size: var(--font-size-sm); font-family: var(--font-family); margin-bottom: var(--space-3); }
+.deleteInput:focus { outline: none; border-color: var(--color-error); box-shadow: 0 0 0 2px rgba(229, 72, 77, 0.15); }
+.deleteActions { display: flex; gap: var(--space-3); justify-content: flex-end; }
+.cancelDeleteBtn { padding: var(--space-2) var(--space-4); border-radius: var(--radius-pill); border: 1px solid var(--border-color); background: transparent; color: var(--text-secondary); font-size: var(--font-size-xs); cursor: pointer; font-family: var(--font-family); }
+.confirmDeleteBtn { padding: var(--space-2) var(--space-5); border-radius: var(--radius-pill); border: none; background: var(--color-error); color: white; font-size: var(--font-size-xs); font-weight: var(--font-weight-semibold); cursor: pointer; font-family: var(--font-family); transition: all var(--transition-fast); }
+.confirmDeleteBtn:disabled { opacity: 0.4; cursor: not-allowed; }
+.confirmDeleteBtn:not(:disabled):hover { opacity: 0.9; }
+
+/* AWS Credentials Warning Banner */
+.awsWarning {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  margin-bottom: var(--space-4);
+  background: rgba(255, 165, 0, 0.08);
+  border: 1px solid rgba(255, 165, 0, 0.3);
+  border-radius: var(--radius-lg);
+  font-size: var(--font-size-sm);
+  color: var(--text-primary);
+  line-height: 1.5;
+}
+
+.awsWarningIcon {
+  font-size: var(--font-size-lg);
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.awsWarning strong {
+  display: block;
+  margin-bottom: var(--space-1);
+  color: #ffa500;
+}
+
+.awsWarning p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+}
+
+.awsWarning code {
+  background: rgba(255, 255, 255, 0.06);
+  padding: 1px 5px;
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-xs);
+  color: #ffa500;
+}
+
+.awsWarningDismiss {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: var(--font-size-base);
+  padding: 0;
+  margin-left: auto;
+  flex-shrink: 0;
+  line-height: 1;
+}
+
+.awsWarningDismiss:hover {
+  color: var(--text-primary);
+}
+
+/* Responsive */
+@media (max-width: 768px) {
+  .wsName { font-size: var(--font-size-xl); }
+  .dangerRow { flex-direction: column; align-items: flex-start; }
+  .awsWarning { flex-direction: column; }
+}

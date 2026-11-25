@@ -1,0 +1,47 @@
+# .NET
+bin/
+obj/
+*.user
+*.suo
+.vs/
+
+# Node
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Playwright (e2e)
+e2e/reports/
+playwright-report/
+test-results/
+
+# k6 (load)
+load/results/*
+!load/results/.gitkeep
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.backup
+*.tfplan
+tfplan
+tfplan-*
+tfrefresh
+_platform_*.tf
+crash.log
+
+# Environment
+.env
+*.log
+
+# OS
+Thumbs.db
+.DS_Store
+
+# IDE
+.idea/
+*.swp
+
+# Tauri
+**/src-tauri/target/

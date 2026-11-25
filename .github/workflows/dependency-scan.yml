@@ -1,0 +1,247 @@
+name: Dependency Scan
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  schedule:
+    # Weekly re-scan so newly published advisories against unchanged
+    # dependencies still surface (Requirement 17.2).
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Configured severity threshold (Requirement 17.6). Findings at or above
+  # this level fail the job; lower-severity findings are reported only.
+  # Accepted values: low | moderate | high | critical
+  DEPENDENCY_SEVERITY_THRESHOLD: ${{ vars.DEPENDENCY_SEVERITY_THRESHOLD || 'high' }}
+  # When 'true', at/above-threshold findings fail the job. Set the repository
+  # variable to 'false' for report-only mode while remediating a backlog;
+  # findings are still reported in the pipeline results either way.
+  DEPENDENCY_SCAN_ENFORCE: ${{ vars.DEPENDENCY_SCAN_ENFORCE || 'true' }}
+
+jobs:
+  nuget:
+    name: NuGet dependency scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore
+        run: dotnet restore TerraformValidation.slnx
+
+      - name: List vulnerable packages
+        run: |
+          # Exit code is intentionally ignored: the JSON report is the source of
+          # truth and is evaluated against the threshold in the next step.
+          dotnet list TerraformValidation.slnx package \
+            --vulnerable --include-transitive --format json \
+            > nuget-vulnerabilities.json || true
+          cat nuget-vulnerabilities.json
+
+      - name: Evaluate findings against threshold
+        run: |
+          set -euo pipefail
+          THRESHOLD="${DEPENDENCY_SEVERITY_THRESHOLD,,}"
+
+          if ! jq -e . nuget-vulnerabilities.json > /dev/null 2>&1; then
+            echo "::error::dotnet list package did not produce a parsable vulnerability report"
+            exit 1
+          fi
+
+          jq -r --arg threshold "$THRESHOLD" '
+            def sevname:
+              if type == "number"
+              then (["low","moderate","high","critical"][.] // "unknown")
+              else (tostring | ascii_downcase)
+              end;
+            def rank: {"low":1,"moderate":2,"high":3,"critical":4}[.] // 0;
+
+            [ .projects[]?
+              | .path as $project
+              | (.frameworks // [])[]
+              | .framework as $tfm
+              | ((.topLevelPackages // []) + (.transitivePackages // []))[]
+              | .id as $id
+              | .resolvedVersion as $version
+              | (.vulnerabilities // [])[]
+              | { project: ($project | split("/") | last),
+                  framework: $tfm,
+                  package: $id,
+                  version: $version,
+                  severity: (.severity | sevname),
+                  advisory: (.advisoryurl // "") }
+            ]
+            | ( map(select(.severity | rank >= ($threshold | rank))) ) as $blocking
+            | ( map(select((.severity | rank) < ($threshold | rank))) ) as $informational
+            | ( ($blocking | map("BLOCKING\t" + .severity + "\t" + .package + "\t" + .version + "\t" + .project + " (" + .framework + ")\t" + .advisory))
+              + ($informational | map("INFO\t" + .severity + "\t" + .package + "\t" + .version + "\t" + .project + " (" + .framework + ")\t" + .advisory))
+              + ["COUNT\t" + (($blocking | length) | tostring) + "\t" + (($informational | length) | tostring)]
+              )[]
+          ' nuget-vulnerabilities.json > findings.tsv
+
+          BLOCKING=$(awk -F'\t' '$1=="COUNT" {print $2}' findings.tsv | tr -d '[:space:]')
+          INFO=$(awk -F'\t' '$1=="COUNT" {print $3}' findings.tsv | tr -d '[:space:]')
+          BLOCKING=${BLOCKING:-0}
+          INFO=${INFO:-0}
+
+          {
+            echo "## NuGet dependency scan"
+            echo ""
+            echo "Severity threshold: \`${THRESHOLD}\`"
+            echo ""
+            if [ "$BLOCKING" = "0" ] && [ "$INFO" = "0" ]; then
+              echo "No known vulnerable NuGet packages found."
+            else
+              echo "| Level | Severity | Package | Version | Project | Advisory |"
+              echo "| --- | --- | --- | --- | --- | --- |"
+              awk -F'\t' '$1!="COUNT" {printf "| %s | %s | %s | %s | %s | %s |\n", $1, $2, $3, $4, $5, $6}' findings.tsv
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          while IFS=$'\t' read -r level severity package version project advisory; do
+            if [ "$level" = "COUNT" ]; then
+              continue
+            fi
+            MSG="${severity} vulnerability in ${package} ${version} (${project}) ${advisory}"
+            if [ "$level" = "BLOCKING" ]; then
+              echo "::error title=Vulnerable NuGet package::${MSG}"
+            else
+              echo "::warning title=Vulnerable NuGet package (below threshold)::${MSG}"
+            fi
+          done < findings.tsv
+
+          echo "Blocking findings: ${BLOCKING}, below-threshold findings: ${INFO}"
+          if [ "$BLOCKING" != "0" ]; then
+            echo "::error::${BLOCKING} NuGet vulnerability finding(s) at or above the '${THRESHOLD}' threshold"
+            if [ "${DEPENDENCY_SCAN_ENFORCE,,}" = "true" ]; then
+              exit 1
+            fi
+            echo "Enforcement disabled (DEPENDENCY_SCAN_ENFORCE=${DEPENDENCY_SCAN_ENFORCE}) — reporting only."
+          fi
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nuget-vulnerabilities
+          path: nuget-vulnerabilities.json
+          if-no-files-found: ignore
+
+  npm:
+    name: npm dependency scan (${{ matrix.package }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [packages/frontend, packages/desktop]
+    defaults:
+      run:
+        working-directory: ${{ matrix.package }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: ${{ matrix.package }}/package-lock.json
+
+      - name: Audit dependencies
+        run: |
+          set -euo pipefail
+          THRESHOLD="${DEPENDENCY_SEVERITY_THRESHOLD,,}"
+
+          # npm audit exits non-zero when advisories exist; the JSON report is
+          # still written, so evaluation happens against the parsed report.
+          npm audit --json > npm-audit.json || true
+
+          if ! jq -e . npm-audit.json > /dev/null 2>&1; then
+            echo "::error::npm audit did not produce a parsable report for ${{ matrix.package }}"
+            cat npm-audit.json || true
+            exit 1
+          fi
+
+          # An `error` object means audit never ran (e.g. missing lockfile) —
+          # treat that as a scan failure rather than a clean result.
+          if jq -e 'has("error")' npm-audit.json > /dev/null 2>&1; then
+            echo "::error::npm audit failed for ${{ matrix.package }}: $(jq -r '.error.summary // "unknown error"' npm-audit.json)"
+            exit 1
+          fi
+
+          jq -r --arg threshold "$THRESHOLD" '
+            def rank: {"info":0,"low":1,"moderate":2,"high":3,"critical":4}[.] // 0;
+
+            [ (.vulnerabilities // {}) | to_entries[]
+              | { package: .key,
+                  severity: (.value.severity // "info" | ascii_downcase),
+                  range: (.value.range // ""),
+                  advisory: ((.value.via // []) | map(select(type == "object") | .url // "") | map(select(. != "")) | first // "") }
+            ]
+            | ( map(select((.severity | rank) >= ($threshold | rank))) ) as $blocking
+            | ( map(select((.severity | rank) < ($threshold | rank))) ) as $informational
+            | ( ($blocking | map("BLOCKING\t" + .severity + "\t" + .package + "\t" + .range + "\t" + .advisory))
+              + ($informational | map("INFO\t" + .severity + "\t" + .package + "\t" + .range + "\t" + .advisory))
+              + ["COUNT\t" + (($blocking | length) | tostring) + "\t" + (($informational | length) | tostring)]
+              )[]
+          ' npm-audit.json > findings.tsv
+
+          BLOCKING=$(awk -F'\t' '$1=="COUNT" {print $2}' findings.tsv | tr -d '[:space:]')
+          INFO=$(awk -F'\t' '$1=="COUNT" {print $3}' findings.tsv | tr -d '[:space:]')
+          BLOCKING=${BLOCKING:-0}
+          INFO=${INFO:-0}
+
+          {
+            echo "## npm dependency scan — ${{ matrix.package }}"
+            echo ""
+            echo "Severity threshold: \`${THRESHOLD}\`"
+            echo ""
+            if [ "$BLOCKING" = "0" ] && [ "$INFO" = "0" ]; then
+              echo "No known vulnerable npm packages found."
+            else
+              echo "| Level | Severity | Package | Affected range | Advisory |"
+              echo "| --- | --- | --- | --- | --- |"
+              awk -F'\t' '$1!="COUNT" {printf "| %s | %s | %s | %s | %s |\n", $1, $2, $3, $4, $5}' findings.tsv
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          while IFS=$'\t' read -r level severity package range advisory; do
+            if [ "$level" = "COUNT" ]; then
+              continue
+            fi
+            MSG="${severity} vulnerability in ${package} ${range} (${{ matrix.package }}) ${advisory}"
+            if [ "$level" = "BLOCKING" ]; then
+              echo "::error title=Vulnerable npm package::${MSG}"
+            else
+              echo "::warning title=Vulnerable npm package (below threshold)::${MSG}"
+            fi
+          done < findings.tsv
+
+          echo "Blocking findings: ${BLOCKING}, below-threshold findings: ${INFO}"
+          if [ "$BLOCKING" != "0" ]; then
+            echo "::error::${BLOCKING} npm vulnerability finding(s) at or above the '${THRESHOLD}' threshold in ${{ matrix.package }}"
+            if [ "${DEPENDENCY_SCAN_ENFORCE,,}" = "true" ]; then
+              exit 1
+            fi
+            echo "Enforcement disabled (DEPENDENCY_SCAN_ENFORCE=${DEPENDENCY_SCAN_ENFORCE}) — reporting only."
+          fi
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-audit-${{ strategy.job-index }}
+          path: ${{ matrix.package }}/npm-audit.json
+          if-no-files-found: ignore

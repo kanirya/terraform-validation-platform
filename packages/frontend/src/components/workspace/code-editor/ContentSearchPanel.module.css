@@ -1,0 +1,106 @@
+/* Content search panel — ripgrep-backed full-text search across a workspace.
+   Styling mirrors the dark-theme conventions used by IDE.module.css. */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 8px;
+  gap: 8px;
+  min-height: 0;
+}
+
+.input {
+  width: 100%;
+  padding: 6px 8px;
+  background: #3c3c3c;
+  border: 1px solid #555555;
+  border-radius: 4px;
+  color: #cccccc;
+  font-size: 12px;
+  font-family: inherit;
+  box-sizing: border-box;
+}
+
+.input:focus {
+  border-color: #007acc;
+  outline: none;
+}
+
+.input::placeholder {
+  color: #777777;
+}
+
+.results {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  font-size: 12px;
+  min-height: 0;
+}
+
+.resultItem {
+  padding: 5px 8px;
+  cursor: pointer;
+  border-radius: 3px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.resultItem:hover {
+  background: #094771;
+}
+
+.resultLocation {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.resultPath {
+  color: #cccccc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.resultLine {
+  color: #888888;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.resultPreview {
+  color: #a0a0a0;
+  font-family: 'Consolas', 'Courier New', monospace;
+  font-size: 11px;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stateMessage {
+  padding: 12px;
+  color: #888888;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.stateUnavailable {
+  padding: 12px;
+  color: #d9a441;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.stateError {
+  padding: 12px;
+  color: #f48771;
+  font-size: 12px;
+  line-height: 1.4;
+  word-break: break-word;
+}

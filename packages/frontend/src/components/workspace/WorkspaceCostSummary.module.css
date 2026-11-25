@@ -1,0 +1,19 @@
+.card {
+  background: var(--color-surface);
+  border-radius: 12px;
+  padding: 1rem;
+  margin-bottom: 1rem;
+  box-shadow: rgba(0, 153, 255, 0.15) 0px 0px 0px 1px;
+}
+.title {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin: 0 0 0.5rem 0;
+}
+.value { font-size: 1.6rem; font-weight: 700; color: var(--color-text); font-variant-numeric: tabular-nums; }
+.per { font-size: 0.85rem; font-weight: 500; color: var(--color-text-secondary); margin-left: 0.25rem; }
+.muted { color: var(--color-text-secondary); font-size: 0.85rem; margin: 0; }
+.unavailable { color: var(--color-warning); font-size: 0.85rem; font-style: italic; margin: 0; }

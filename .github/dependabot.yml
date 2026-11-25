@@ -1,0 +1,57 @@
+version: 2
+
+updates:
+  # Backend NuGet dependencies (solution: TerraformValidation.slnx)
+  - package-ecosystem: nuget
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: "deps(nuget)"
+    labels: [dependencies, security]
+
+  # React/Vite frontend
+  - package-ecosystem: npm
+    directory: "/packages/frontend"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: "deps(frontend)"
+    labels: [dependencies, security]
+
+  # Tauri desktop shell (JS side)
+  - package-ecosystem: npm
+    directory: "/packages/desktop"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps(desktop)"
+    labels: [dependencies, security]
+
+  # Tauri desktop shell (Rust side)
+  - package-ecosystem: cargo
+    directory: "/packages/desktop/src-tauri"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps(tauri)"
+    labels: [dependencies, security]
+
+  # CI workflow actions
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps(actions)"
+    labels: [dependencies, ci]

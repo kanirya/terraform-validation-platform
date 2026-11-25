@@ -1,0 +1,189 @@
+name: Container Image Scan
+
+# Requirement 17.3: run container image scanning against the platform's built container images.
+# Requirement 17.6: report findings at or above the configured severity threshold in the pipeline results.
+
+on:
+  push:
+    branches: [main, develop]
+    paths:
+      - 'deploy/Dockerfile'
+      - 'src/**'
+      - '*.slnx'
+      - '.github/workflows/container-scan.yml'
+  pull_request:
+    branches: [main, develop]
+    paths:
+      - 'deploy/Dockerfile'
+      - 'src/**'
+      - '*.slnx'
+      - '.github/workflows/container-scan.yml'
+  schedule:
+    # Weekly re-scan so newly published CVEs against an unchanged image still surface.
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Configured severity threshold (Requirement 17.6). Trivy reports findings at or
+  # above these levels; override with the repository variable when needed.
+  CONTAINER_SEVERITY_THRESHOLD: ${{ vars.CONTAINER_SEVERITY_THRESHOLD || 'CRITICAL,HIGH' }}
+  # When 'true', at/above-threshold findings fail the job. Set the repository
+  # variable to 'false' for report-only mode while remediating a backlog;
+  # findings are reported in the pipeline results either way.
+  CONTAINER_SCAN_ENFORCE: ${{ vars.CONTAINER_SCAN_ENFORCE || 'true' }}
+  IMAGE_REF: terraform-validation-platform:${{ github.sha }}
+  TRIVY_CACHE_DIR: ${{ github.workspace }}/.cache/trivy
+
+jobs:
+  scan-image:
+    name: Trivy scan (platform API image)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Required to publish SARIF results to the code scanning dashboard.
+      security-events: write
+      actions: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build platform container image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          # Load into the local daemon so Trivy can scan it; never pushed from this workflow.
+          load: true
+          push: false
+          tags: ${{ env.IMAGE_REF }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Restore Trivy vulnerability DB cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.TRIVY_CACHE_DIR }}
+          key: trivy-db-${{ github.run_id }}
+          restore-keys: |
+            trivy-db-
+
+      - name: Scan image (JSON report)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: image
+          image-ref: ${{ env.IMAGE_REF }}
+          format: json
+          output: trivy-image-results.json
+          severity: ${{ env.CONTAINER_SEVERITY_THRESHOLD }}
+          ignore-unfixed: false
+          vuln-type: 'os,library'
+          # Never fail here: reporting and enforcement happen after the SARIF upload.
+          exit-code: '0'
+
+      - name: Scan image (SARIF for code scanning)
+        uses: aquasecurity/trivy-action@0.28.0
+        env:
+          # DB already fetched by the previous step in this job.
+          TRIVY_SKIP_DB_UPDATE: 'true'
+          TRIVY_SKIP_JAVA_DB_UPDATE: 'true'
+        with:
+          scan-type: image
+          image-ref: ${{ env.IMAGE_REF }}
+          format: sarif
+          output: trivy-image-results.sarif
+          severity: ${{ env.CONTAINER_SEVERITY_THRESHOLD }}
+          ignore-unfixed: false
+          vuln-type: 'os,library'
+          exit-code: '0'
+
+      - name: Upload SARIF to code scanning
+        if: always() && hashFiles('trivy-image-results.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-image-results.sarif
+          category: trivy-container-image
+
+      - name: Upload scan reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-container-image-reports
+          path: |
+            trivy-image-results.json
+            trivy-image-results.sarif
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Report threshold findings in pipeline results
+        run: |
+          set -euo pipefail
+
+          if ! jq -e . trivy-image-results.json > /dev/null 2>&1; then
+            echo "::error::Trivy did not produce a parsable image scan report"
+            exit 1
+          fi
+
+          # Trivy already filtered to the configured threshold, so every finding
+          # in the report is at or above it (Requirement 17.6).
+          jq -r '
+            [ (.Results // [])[]
+              | (.Target // "unknown") as $target
+              | (.Class // "") as $class
+              | (.Vulnerabilities // [])[]
+              | { target: $target,
+                  class: $class,
+                  severity: (.Severity // "UNKNOWN"),
+                  id: (.VulnerabilityID // ""),
+                  package: (.PkgName // ""),
+                  installed: (.InstalledVersion // ""),
+                  fixed: (.FixedVersion // "none"),
+                  title: ((.Title // .Description // "") | gsub("[\t\r\n]"; " ") | .[0:140]) }
+            ]
+            | sort_by(.severity, .package)
+            | ( map("FINDING\t" + .severity + "\t" + .id + "\t" + .package + "\t" + .installed + "\t" + .fixed + "\t" + .target + "\t" + .title)
+              + ["COUNT\t" + (length | tostring)]
+              )[]
+          ' trivy-image-results.json > findings.tsv
+
+          COUNT=$(awk -F'\t' '$1=="COUNT" {print $2}' findings.tsv | tr -d '[:space:]')
+          COUNT=${COUNT:-0}
+
+          {
+            echo "## Container image scan"
+            echo ""
+            echo "- Image: \`${IMAGE_REF}\` (built from \`deploy/Dockerfile\`)"
+            echo "- Scanner: Trivy (os + library vulnerabilities)"
+            echo "- Severity threshold: \`${CONTAINER_SEVERITY_THRESHOLD}\`"
+            echo "- Findings at or above threshold: ${COUNT}"
+            echo ""
+            if [ "$COUNT" = "0" ]; then
+              echo "No vulnerabilities at or above the configured threshold."
+            else
+              echo "| Severity | ID | Package | Installed | Fixed | Target |"
+              echo "| --- | --- | --- | --- | --- | --- |"
+              awk -F'\t' '$1=="FINDING" {printf "| %s | %s | %s | %s | %s | %s |\n", $2, $3, $4, $5, $6, $7}' findings.tsv
+            fi
+            echo ""
+            echo "SARIF results are published to the repository code scanning dashboard."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          while IFS=$'\t' read -r kind severity id package installed fixed target title; do
+            if [ "$kind" != "FINDING" ]; then
+              continue
+            fi
+            echo "::error title=Container image vulnerability::${severity} ${id} in ${package} ${installed} (fixed: ${fixed}, target: ${target}) ${title}"
+          done < findings.tsv
+
+          if [ "$COUNT" != "0" ]; then
+            echo "::error::${COUNT} container image finding(s) at or above the '${CONTAINER_SEVERITY_THRESHOLD}' threshold"
+            if [ "${CONTAINER_SCAN_ENFORCE,,}" = "true" ]; then
+              exit 1
+            fi
+            echo "Enforcement disabled (CONTAINER_SCAN_ENFORCE=${CONTAINER_SCAN_ENFORCE}) — reporting only."
+          fi

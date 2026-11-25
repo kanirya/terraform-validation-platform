@@ -1,0 +1,129 @@
+.content {
+  min-width: 600px;
+  max-height: 500px;
+  display: flex;
+  flex-direction: column;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-size-sm);
+}
+
+.table th,
+.table td {
+  padding: var(--space-2) var(--space-3);
+  text-align: left;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.table th {
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+  text-transform: uppercase;
+}
+
+.table tr:hover {
+  background: var(--frosted);
+}
+
+.statusDelivered {
+  color: var(--color-success);
+  font-weight: var(--font-weight-semibold);
+}
+
+.statusFailed {
+  color: var(--color-error);
+  font-weight: var(--font-weight-semibold);
+}
+
+.statusPending {
+  color: var(--color-warning);
+  font-weight: var(--font-weight-semibold);
+}
+
+.expandBtn {
+  background: none;
+  border: none;
+  color: var(--accent);
+  cursor: pointer;
+  font-size: var(--font-size-xs);
+  font-family: var(--font-family);
+  padding: 0;
+}
+
+.expandBtn:hover {
+  text-decoration: underline;
+}
+
+.payloadRow td {
+  padding: 0 var(--space-3) var(--space-3);
+}
+
+.payload {
+  background: var(--frosted);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-size: var(--font-size-xs);
+  max-height: 200px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+  color: var(--text-secondary);
+}
+
+.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  padding: var(--space-3) 0 0;
+  border-top: 1px solid var(--border-color);
+}
+
+.pageBtn {
+  background: none;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-family: var(--font-family);
+  transition: all var(--transition-fast);
+}
+
+.pageBtn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.pageBtn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.pageInfo {
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+}
+
+.empty {
+  padding: var(--space-6);
+  text-align: center;
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.loading {
+  padding: var(--space-4);
+  color: var(--text-muted);
+}
+
+.scrollArea {
+  overflow-y: auto;
+  max-height: 400px;
+}
