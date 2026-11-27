@@ -14,6 +14,7 @@ export * from './notifications';
 export * from './webhooks';
 export * from './drift';
 export * from './ai';
+export * from './agent';
 export * from './dashboard';
 export * from './audit';
 export * from './sso';

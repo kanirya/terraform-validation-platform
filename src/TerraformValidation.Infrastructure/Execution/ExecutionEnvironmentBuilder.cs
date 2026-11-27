@@ -50,6 +50,25 @@ public static class ExecutionEnvironmentBuilder
         new(merged.TerraformVariables, merged.EnvironmentVariables,
             merged.SensitiveKeys ?? new HashSet<string>(StringComparer.Ordinal));
 
+    /// <summary>Every sensitive value, and AWS credentials whether or not they were flagged.</summary>
+    public static List<string?> SecretValues(ExecutionVariables variables)
+    {
+        var secrets = new List<string?>();
+        foreach (var key in variables.SensitiveKeys)
+        {
+            if (variables.Environment.TryGetValue(key, out var v1)) secrets.Add(v1);
+            if (variables.Terraform.TryGetValue(key, out var v2)) secrets.Add(v2);
+        }
+        foreach (var key in new[] { "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_ACCESS_KEY_ID" })
+            if (variables.Environment.TryGetValue(key, out var v)) secrets.Add(v);
+        foreach (var key in new[] { "secret_key", "access_key", "session_token" })
+            if (variables.Terraform.TryGetValue(key, out var v)) secrets.Add(v);
+        return secrets;
+    }
+
+    /// <summary>A scrubber for text produced with these variables, without building a process environment.</summary>
+    public static OutputScrubber ScrubberFor(ExecutionVariables variables) => new(SecretValues(variables));
+
     public static ExecutionEnvironment Build(
         ExecutionVariables variables,
         ExecutionMode mode,
@@ -64,7 +83,7 @@ public static class ExecutionEnvironmentBuilder
             ["CHECKPOINT_DISABLE"] = "1",
         };
         var logLines = new List<string>();
-        var secrets = new List<string?>();
+        var secrets = SecretValues(variables);
 
         foreach (var (key, value) in variables.Environment)
         {
@@ -76,17 +95,6 @@ public static class ExecutionEnvironmentBuilder
             env[$"TF_VAR_{key}"] = value;
             logLines.Add(variables.SensitiveKeys.Contains(key) ? $"Set TF_VAR_{key} (sensitive)" : $"Set TF_VAR_{key}");
         }
-
-        // Every sensitive value, and AWS credentials whether or not they were flagged, is scrubbed.
-        foreach (var key in variables.SensitiveKeys)
-        {
-            if (variables.Environment.TryGetValue(key, out var v1)) secrets.Add(v1);
-            if (variables.Terraform.TryGetValue(key, out var v2)) secrets.Add(v2);
-        }
-        foreach (var key in new[] { "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_ACCESS_KEY_ID" })
-            if (variables.Environment.TryGetValue(key, out var v)) secrets.Add(v);
-        foreach (var key in new[] { "secret_key", "access_key", "session_token" })
-            if (variables.Terraform.TryGetValue(key, out var v)) secrets.Add(v);
 
         var hasWorkspaceCredentials =
             env.ContainsKey("AWS_ACCESS_KEY_ID") && env.ContainsKey("AWS_SECRET_ACCESS_KEY");

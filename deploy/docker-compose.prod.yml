@@ -81,6 +81,13 @@ services:
       - Ai__OpenAiApiKey=${OPENAI_API_KEY:-}
       - Ai__AnthropicApiKey=${ANTHROPIC_API_KEY:-}
       - Ai__Enabled=${AI_ENABLED:-true}
+      # Infrastructure agent. Without AGENT_* values it uses the Ai keys above (or keys saved in the UI).
+      - Agent__Provider=${AGENT_PROVIDER:-}
+      - Agent__ApiKey=${AGENT_API_KEY:-}
+      - Agent__Model=${AGENT_MODEL:-}
+      - Agent__BaseUrl=${AGENT_BASE_URL:-}
+      # Sessions, watcher settings, findings and file backups survive container rebuilds here.
+      - Agent__DataDirectory=/opt/terraform-platform/work/agent-data
       - ASPNETCORE_ENVIRONMENT=Production
     # Access to the Docker engine is needed to start runner containers. It is equivalent to root on the
     # host: keep this server dedicated to the platform.

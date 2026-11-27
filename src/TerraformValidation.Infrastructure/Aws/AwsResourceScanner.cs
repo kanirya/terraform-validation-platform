@@ -57,7 +57,7 @@ public class AwsResourceScanner : IAwsResourceScanner
     // Scan context
     // ------------------------------------------------------------------------------------------
 
-    private sealed class ScanContext
+    public sealed class ScanContext
     {
         public required WorkspaceEntity Workspace { get; init; }
         public required string Target { get; init; }          // "aws" or "localstack"
@@ -92,9 +92,11 @@ public class AwsResourceScanner : IAwsResourceScanner
         public IAmazonEC2 Ec2() => new AmazonEC2Client(Credentials, Configure(new AmazonEC2Config()));
         public IAmazonIdentityManagementService Iam() => new AmazonIdentityManagementServiceClient(Credentials, Configure(new AmazonIdentityManagementServiceConfig()));
         public IAmazonSecurityTokenService Sts() => new AmazonSecurityTokenServiceClient(Credentials, Configure(new AmazonSecurityTokenServiceConfig()));
+        public Amazon.CloudTrail.IAmazonCloudTrail CloudTrail() => new Amazon.CloudTrail.AmazonCloudTrailClient(Credentials, Configure(new Amazon.CloudTrail.AmazonCloudTrailConfig()));
     }
 
-    private async Task<ScanContext?> CreateContextAsync(Guid workspaceId, string? target, CancellationToken ct)
+    /// <summary>AWS clients for a workspace: its own credentials and region, or LocalStack.</summary>
+    public async Task<ScanContext?> CreateContextAsync(Guid workspaceId, string? target, CancellationToken ct)
     {
         var workspace = await _workspaceRepo.GetByIdAsync(workspaceId, ct);
         if (workspace is null) return null;
@@ -167,7 +169,7 @@ public class AwsResourceScanner : IAwsResourceScanner
         };
     }
 
-    private async Task<string?> DescribeAccountAsync(ScanContext ctx, CancellationToken ct)
+    public async Task<string?> DescribeAccountAsync(ScanContext ctx, CancellationToken ct)
     {
         try
         {

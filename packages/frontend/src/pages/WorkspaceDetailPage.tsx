@@ -14,7 +14,7 @@ import RunsTab from './RunsTab';
 import VariablesTab from './VariablesTab';
 import StateTab from './StateTab';
 import AccessTab from './AccessTab';
-import AgentPanel from '../components/workspace/AgentPanel';
+import AgentWorkbench from '../components/workspace/agent/AgentWorkbench';
 import { IDE } from '../components/workspace/code-editor';
 import DriftSettings from '../components/workspace/DriftSettings';
 import RunTriggersPanel from '../components/workspace/RunTriggersPanel';
@@ -626,7 +626,7 @@ const WorkspaceDetailPage: React.FC = () => {
     ...(canManageVariables ? [{ id: 'variables', label: 'Variables', content: variablesContent }] : []),
     ...(canManageSettings ? [{ id: 'settings', label: 'Settings', content: <SettingsTab workspaceId={id!} workspaceName={workspace.name} canDestroy={canDestroy} environmentTier={workspace.environmentTier} /> }] : []),
     ...(isAdmin ? [{ id: 'access', label: 'Access', content: <AccessTab workspaceId={id!} orgId={sessionStorage.getItem('selected_org') ?? ''} /> }] : []),
-    { id: 'agent', label: '🤖 Agent', content: <AgentPanel workspaceId={id!} workspaceName={workspace.name} /> },
+    { id: 'agent', label: '🤖 Agent', content: <AgentWorkbench workspaceId={id!} workspaceName={workspace.name} /> },
     { id: 'code', label: '⚡ Code', content: <div style={{ height: 'calc(100vh - 200px)', minHeight: 500 }}><IDE workspaceId={id!} workspaceName={workspace.name} /></div> },
   ];
 

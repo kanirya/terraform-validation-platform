@@ -52,7 +52,8 @@ nano /opt/terraform-platform/.env
 | `DOCKER_GID` | Group id of the Docker socket, so the API can start Terraform runner containers. |
 | `ALLOW_REAL_AWS_APPLY` | `false` by default: the platform only plans against real AWS, and apply/destroy requests are refused and recorded as security alerts. Set to `true` only if this platform may change real infrastructure. |
 | `CORS_ORIGIN` | Public URL of the UI, for example `https://your-domain.com`. |
-| `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | Optional, for the AI assistant. |
+| `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | Optional, for the AI assistant and the infrastructure agent. |
+| `AGENT_PROVIDER` / `AGENT_API_KEY` / `AGENT_MODEL` / `AGENT_BASE_URL` | Optional: a separate model for the infrastructure agent (see `docs/ai-agent.md`). |
 
 **Terraform environments.** Runs need the `dev`/`qa`/`staging`/`prod` environments (AWS account
 id, IAM role to assume, state bucket and lock table). Put them in

@@ -371,7 +371,7 @@ Return ONLY valid JSON, no markdown fences. The suggestions and actions arrays c
     // Files the agent may create or edit, and Terraform constructs it may never introduce, because
     // they run arbitrary programs on the server during the next plan or apply.
     private static readonly string[] EditableExtensions = { ".tf", ".tfvars", ".tf.json", ".tfvars.json" };
-    private static readonly System.Text.RegularExpressions.Regex DangerousConstruct = new(
+    internal static readonly System.Text.RegularExpressions.Regex DangerousConstruct = new(
         @"provisioner\s+""(local-exec|remote-exec)""|data\s+""external""|provider\s+""external""|\bexternal\s*=\s*\{|source\s*=\s*""hashicorp/external""",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
 

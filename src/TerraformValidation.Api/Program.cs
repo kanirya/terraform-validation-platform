@@ -96,6 +96,7 @@ try
     builder.Services.AddSingleton<PlatformMetrics>();
     builder.Services.Configure<WorkspaceConfig>(builder.Configuration.GetSection("Platform:Workspace"));
     builder.Services.Configure<AiConfig>(builder.Configuration.GetSection("Ai"));
+    builder.Services.Configure<AgentConfig>(builder.Configuration.GetSection("Agent"));
     builder.Services.Configure<EditorRuntimeConfig>(builder.Configuration.GetSection("EditorRuntime"));
     builder.Services.Configure<TerminalRuntimeConfig>(builder.Configuration.GetSection("EditorRuntime:Terminal"));
     builder.Services.Configure<LspRuntimeConfig>(builder.Configuration.GetSection("EditorRuntime:Lsp"));
@@ -469,6 +470,15 @@ try
     // Workspace/run access decisions (tenant isolation) and the apply/destroy service that enforces plan-only mode.
     builder.Services.AddScoped<WorkspaceAccessService>();
     builder.Services.AddScoped<TerraformValidation.Infrastructure.Execution.TerraformApplyService>();
+    // Infrastructure agent: tool-calling sessions, file-based session store, and the AWS watcher.
+    builder.Services.AddHttpClient(TerraformValidation.Infrastructure.Agent.AgentLlmClient.HttpClientName, client =>
+        client.Timeout = TimeSpan.FromSeconds(Math.Max(30, builder.Configuration.GetValue<int?>("Agent:RequestTimeoutSeconds") ?? 180)));
+    builder.Services.AddSingleton<TerraformValidation.Infrastructure.Agent.AgentStore>();
+    builder.Services.AddSingleton<TerraformValidation.Infrastructure.Agent.IAgentLlmClient, TerraformValidation.Infrastructure.Agent.AgentLlmClient>();
+    builder.Services.AddScoped<TerraformValidation.Infrastructure.Agent.AgentEndpointResolver>();
+    builder.Services.AddScoped<TerraformValidation.Infrastructure.Agent.AgentToolbox>();
+    builder.Services.AddSingleton<TerraformValidation.Infrastructure.Agent.AgentRunner>();
+    builder.Services.AddSingleton<TerraformValidation.Infrastructure.Agent.AgentWatcher>();
 
     // -----------------------------------------------------------------------
     // Rate limiting for auth endpoints
@@ -545,6 +555,8 @@ try
     builder.Services.AddHostedService<TerraformValidation.Workers.ContainerReaperWorker>();
     // Marks interrupted runs/applies as failed, releases stale locks, and links old runs to workspaces.
     builder.Services.AddHostedService<RunRecoveryService>();
+    // Checks the live AWS account of workspaces that turned on watching.
+    builder.Services.AddHostedService<TerraformValidation.Infrastructure.Agent.AgentWatcherService>();
 
     // -----------------------------------------------------------------------
     // Controllers, OpenAPI, CORS

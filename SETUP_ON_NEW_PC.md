@@ -111,6 +111,13 @@ local workspaces may use, under `Platform:Workspace:AllowedRoots`. The checked-i
 - TFLint and Checkov are optional. When they are not installed the run report says the scan was
   skipped. Install them (`choco install tflint`, `pip install checkov`) for full static analysis.
 
+## Infrastructure Agent
+
+The agent tab needs an AI model. Set one before starting the API, for example
+`$env:Agent__Provider = "anthropic"; $env:Agent__ApiKey = "<key>"`, or run a local model with Ollama and set
+`$env:Agent__BaseUrl = "http://localhost:11434/v1"` and `$env:Agent__Model = "qwen3"`. Without a model the
+tab shows how to configure one. See `docs/ai-agent.md` for the tools, safety rules and the AWS watcher.
+
 ## Terraform Sample Folder
 
 The sample Terraform files are in:
