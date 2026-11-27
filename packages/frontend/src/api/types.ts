@@ -21,7 +21,7 @@ export interface RiskClassification { address: string; resourceType: string; cha
 export interface PolicyViolation { ruleName: string; resource: string; description: string; severity: string; }
 export interface CostEstimation { totalMonthlyCost: number; totalMonthlyDelta: number; resources: ResourceCost[]; costSpikeDetected: boolean; currency: string; }
 export interface ResourceCost { resourceName: string; monthlyCost: number; monthlyDelta: number; unit: string; }
-export interface StaticAnalysisData { tflint: { errors: LintIssue[]; warnings: LintIssue[] }; checkov: { passed: SecurityCheck[]; failed: SecurityCheck[] }; hasCriticalFindings: boolean; clean: boolean; }
+export interface StaticAnalysisData { tflint: { errors: LintIssue[]; warnings: LintIssue[] }; checkov: { passed: SecurityCheck[]; failed: SecurityCheck[] }; hasCriticalFindings: boolean; clean: boolean; notices?: string[]; }
 export interface LintIssue { filePath: string; line: number; description: string; severity: string; }
 export interface SecurityCheck { checkId: string; resource: string; description: string; severity: string; }
 export interface ExecutionLogEntry { timestamp: string; stage: string; message: string; level: string; }

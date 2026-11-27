@@ -48,7 +48,17 @@ export async function fetchApi<T>(path: string, options: RequestInit = {}): Prom
 
   if (!res.ok) {
     const body = await res.text();
-    throw new Error(`API ${res.status}: ${body}`);
+    // Show the API's own message ({ error: { message } } or { error: "..." }) rather than raw JSON.
+    // The error code is kept in front of the message because callers match on it (e.g. DUPLICATE).
+    let message = body;
+    try {
+      const parsed = JSON.parse(body);
+      const err = parsed?.error;
+      if (typeof err === 'string') message = err;
+      else if (err?.message) message = err.code ? `${err.code}: ${err.message}` : err.message;
+      else if (typeof parsed?.message === 'string') message = parsed.message;
+    } catch { /* not JSON */ }
+    throw new Error(`API ${res.status}: ${message}`);
   }
 
   if (res.status === 204) return undefined as T;

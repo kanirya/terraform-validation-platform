@@ -228,7 +228,9 @@ public class WorkspacesController : ControllerBase
     [TypeFilter(typeof(WorkspacePermissionAttribute), Arguments = new object[] { "plan" })]
     public async Task<IActionResult> TriggerRun(Guid id, [FromQuery] bool refreshFirst = false, CancellationToken ct = default)
     {
-        var runId = await _workspaceService.TriggerRunAsync(id, ct, refreshFirst);
+        var initiatedBy = User.FindFirst(System.Security.Claims.ClaimTypes.Email)?.Value
+            ?? User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        var runId = await _workspaceService.TriggerRunAsync(id, ct, refreshFirst, initiatedBy);
         return CreatedAtAction(null, null, new { runId });
     }
 

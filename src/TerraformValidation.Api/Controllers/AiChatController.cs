@@ -37,13 +37,26 @@ public class AiChatController : ControllerBase
     private readonly IAiChatService _chat;
     private readonly IAiKeyVault _keyVault;
     private readonly IAuthorizationService _authz;
+    private readonly TerraformValidation.Infrastructure.Auth.WorkspaceAccessService? _access;
 
-    public AiChatController(IAiChatService chat, IAiKeyVault keyVault, IAuthorizationService authz)
+    public AiChatController(IAiChatService chat, IAiKeyVault keyVault, IAuthorizationService authz,
+        TerraformValidation.Infrastructure.Auth.WorkspaceAccessService? access = null)
     {
         _chat = chat;
         _keyVault = keyVault;
         _authz = authz;
+        _access = access;
     }
+
+    /// <summary>
+    /// A workspace id selects the conversation and the organization whose AI keys pay for the call,
+    /// so the caller must have access to that workspace.
+    /// </summary>
+    private async Task<bool> CanUseWorkspaceAsync(Guid workspaceId, CancellationToken ct) =>
+        workspaceId == Guid.Empty || _access is null || await _access.CanAccessWorkspaceAsync(User, workspaceId, "read", ct);
+
+    private static IActionResult WorkspaceNotFound() =>
+        new NotFoundObjectResult(new { error = new { code = "NOT_FOUND", message = "Workspace not found" } });
 
     // -----------------------------------------------------------------------
     // POST /api/v1/ai/chat  (28.1, 28.6, 28.7)
@@ -57,6 +70,7 @@ public class AiChatController : ControllerBase
             return BadRequest(new { error = new { code = "INVALID_REQUEST", message = "'message' field is required" } });
 
         var workspaceId = req.WorkspaceId ?? Guid.Empty;
+        if (!await CanUseWorkspaceAsync(workspaceId, ct)) return WorkspaceNotFound();
 
         // 28.6: if the caller explicitly selects a provider that has no resolvable key, reject up front.
         if (!string.IsNullOrWhiteSpace(req.Provider))
@@ -181,6 +195,7 @@ public class AiChatController : ControllerBase
     {
         if (!TryGetUserId(out var userId)) return Unauthorized();
 
+        if (!await CanUseWorkspaceAsync(workspaceId, ct)) return WorkspaceNotFound();
         var result = await _chat.GetConversationAsync(userId, workspaceId, ct);
         return Ok(result);
     }
@@ -194,6 +209,7 @@ public class AiChatController : ControllerBase
     {
         if (!TryGetUserId(out var userId)) return Unauthorized();
 
+        if (!await CanUseWorkspaceAsync(workspaceId, ct)) return WorkspaceNotFound();
         await _chat.ClearConversationAsync(userId, workspaceId, ct);
         return Ok(new { message = "Conversation cleared" });
     }

@@ -46,10 +46,24 @@ public class QueueManager : IQueueManager
         return JsonSerializer.Deserialize<QueuedExecution>((string)value!, JsonOptions);
     }
 
+    public async Task RequeueAtHeadAsync(QueuedExecution request, CancellationToken ct = default)
+    {
+        // Jobs are pushed on the left and popped from the right, so the head is the right end.
+        var db = _redis.GetDatabase();
+        await db.ListRightPushAsync(QueueKey, JsonSerializer.Serialize(request, JsonOptions));
+    }
+
+    /// <summary>
+    /// Counters expire if not touched for this long, so slots held by a crashed process are
+    /// eventually released instead of blocking the queue forever.
+    /// </summary>
+    private TimeSpan SlotTtl => TimeSpan.FromMilliseconds(Math.Max(_config.DefaultTimeoutMs, 60_000) * 4L + _config.ApplyTimeoutMs);
+
     public async Task<bool> AcquireSlotAsync(EnvironmentName environment, CancellationToken ct = default)
     {
         var db = _redis.GetDatabase();
         var globalCount = await db.StringIncrementAsync(GlobalCounterKey);
+        await db.KeyExpireAsync(GlobalCounterKey, SlotTtl);
 
         if (globalCount > _config.Concurrency.GlobalLimit)
         {
@@ -59,6 +73,7 @@ public class QueueManager : IQueueManager
 
         var envKey = $"{PerEnvCounterPrefix}{environment.Value}";
         var envCount = await db.StringIncrementAsync(envKey);
+        await db.KeyExpireAsync(envKey, SlotTtl);
 
         var perEnvLimit = _config.Concurrency.PerEnvironment.TryGetValue(environment.Value, out var limit)
             ? limit
@@ -78,8 +93,9 @@ public class QueueManager : IQueueManager
     {
         var db = _redis.GetDatabase();
         var envKey = $"{PerEnvCounterPrefix}{environment.Value}";
-        await db.StringDecrementAsync(GlobalCounterKey);
-        await db.StringDecrementAsync(envKey);
+        // Never go below zero (a counter that expired while a run held a slot would otherwise go negative).
+        if (await db.StringDecrementAsync(GlobalCounterKey) < 0) await db.StringSetAsync(GlobalCounterKey, 0, SlotTtl);
+        if (await db.StringDecrementAsync(envKey) < 0) await db.StringSetAsync(envKey, 0, SlotTtl);
     }
 
     public async Task<QueueStatus> GetQueueStatusAsync(CancellationToken ct = default)

@@ -1,4 +1,4 @@
-using Docker.DotNet;
+﻿using Docker.DotNet;
 using Docker.DotNet.Models;
 using TerraformValidation.Application.DTOs;
 using TerraformValidation.Application.Interfaces;
@@ -9,6 +9,11 @@ public class DockerManager : IDockerManager
 {
     private const string RunnerLabel = "terraform-validation-runner";
 
+    // The hashicorp/terraform image's entrypoint is the terraform binary, which exits immediately
+    // when started without arguments. Runners must stay alive so stages can be exec'd into them.
+    private static readonly string[] KeepAliveEntrypoint = { "/bin/sh", "-c" };
+    private static readonly string[] KeepAliveCommand = { "trap 'exit 0' TERM INT; while :; do sleep 3600 & wait $!; done" };
+
     private readonly DockerClient _client;
 
     public DockerManager(DockerClient client)
@@ -18,9 +23,14 @@ public class DockerManager : IDockerManager
 
     public async Task<RunnerInstance> CreateRunnerAsync(RunnerConfig config, CancellationToken ct = default)
     {
+        await EnsureImageAsync(config.Image, ct);
+
         var createParams = new CreateContainerParameters
         {
             Image = config.Image,
+            Entrypoint = KeepAliveEntrypoint,
+            Cmd = KeepAliveCommand,
+            WorkingDir = "/workspace",
             Env = config.EnvironmentVariables
                 .Select(kv => $"{kv.Key}={kv.Value}")
                 .ToList(),
@@ -36,7 +46,8 @@ public class DockerManager : IDockerManager
                 NetworkMode = config.NetworkMode,
                 Memory = ParseMemoryLimit(config.MemoryLimit),
                 NanoCPUs = ParseCpuLimit(config.CpuLimit),
-                AutoRemove = false
+                AutoRemove = false,
+                SecurityOpt = new List<string> { "no-new-privileges" },
             },
             Tty = false,
             AttachStdout = false,
@@ -49,13 +60,20 @@ public class DockerManager : IDockerManager
         return new RunnerInstance(container.ID, config.Image, DateTime.UtcNow);
     }
 
-    public async Task<CommandResult> ExecuteInRunnerAsync(RunnerInstance runner, string command, int timeoutMs, CancellationToken ct = default)
+    public Task<CommandResult> ExecuteInRunnerAsync(RunnerInstance runner, string command, int timeoutMs, CancellationToken ct = default) =>
+        ExecAsync(runner, new[] { "/bin/sh", "-c", command }, null, timeoutMs, ct);
+
+    public Task<CommandResult> ExecuteArgsInRunnerAsync(RunnerInstance runner, IReadOnlyList<string> args, string? workingDir, int timeoutMs, CancellationToken ct = default) =>
+        ExecAsync(runner, args, workingDir, timeoutMs, ct);
+
+    private async Task<CommandResult> ExecAsync(RunnerInstance runner, IReadOnlyList<string> cmd, string? workingDir, int timeoutMs, CancellationToken ct)
     {
         var startTime = DateTime.UtcNow;
 
         var execCreateParams = new ContainerExecCreateParameters
         {
-            Cmd = new[] { "/bin/sh", "-c", command },
+            Cmd = cmd.ToList(),
+            WorkingDir = workingDir,
             AttachStdout = true,
             AttachStderr = true,
             Tty = false
@@ -83,16 +101,6 @@ public class DockerManager : IDockerManager
     {
         try
         {
-            await _client.Containers.StopContainerAsync(runner.ContainerId,
-                new ContainerStopParameters { WaitBeforeKillSeconds = 5 }, ct);
-        }
-        catch (DockerContainerNotFoundException)
-        {
-            // Container already removed
-        }
-
-        try
-        {
             await _client.Containers.RemoveContainerAsync(runner.ContainerId,
                 new ContainerRemoveParameters { Force = true, RemoveVolumes = true }, ct);
         }
@@ -100,6 +108,34 @@ public class DockerManager : IDockerManager
         {
             // Container already removed
         }
+    }
+
+    /// <summary>Pulls the image when it is not present locally (Docker does not pull on create).</summary>
+    private async Task EnsureImageAsync(string image, CancellationToken ct)
+    {
+        try
+        {
+            await _client.Images.InspectImageAsync(image, ct);
+            return;
+        }
+        catch (DockerImageNotFoundException) { }
+        catch (DockerApiException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound) { }
+
+        var (repository, tag) = SplitImage(image);
+        await _client.Images.CreateImageAsync(
+            new ImagesCreateParameters { FromImage = repository, Tag = tag },
+            authConfig: null,
+            progress: new Progress<JSONMessage>(),
+            cancellationToken: ct);
+    }
+
+    internal static (string Repository, string Tag) SplitImage(string image)
+    {
+        var lastSlash = image.LastIndexOf('/');
+        var lastColon = image.LastIndexOf(':');
+        return lastColon > lastSlash
+            ? (image[..lastColon], image[(lastColon + 1)..])
+            : (image, "latest");
     }
 
     internal static long ParseMemoryLimit(string limit)
@@ -124,7 +160,7 @@ public class DockerManager : IDockerManager
         if (string.IsNullOrWhiteSpace(limit))
             return 0;
 
-        var cpus = double.Parse(limit.Trim());
+        var cpus = double.Parse(limit.Trim(), System.Globalization.CultureInfo.InvariantCulture);
         return (long)(cpus * 1_000_000_000);
     }
 }

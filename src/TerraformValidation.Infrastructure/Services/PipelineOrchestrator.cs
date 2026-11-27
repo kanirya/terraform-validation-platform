@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using TerraformValidation.Application.Configuration;
@@ -40,6 +41,7 @@ public class PipelineOrchestrator : IPipelineOrchestrator
     private readonly ICostEstimatorService _costEstimatorService;
     private readonly IModuleResolutionService _moduleResolutionService;
     private readonly IOutboxWriter _outboxWriter;
+    private readonly IReportRepository? _reportRepository;
     private readonly PlatformDbContext _dbContext;
     private readonly ILogger<PipelineOrchestrator> _logger;
     private readonly FeatureFlagsConfig _featureFlags;
@@ -73,7 +75,8 @@ public class PipelineOrchestrator : IPipelineOrchestrator
         ILogger<PipelineOrchestrator> logger,
         IOptions<FeatureFlagsConfig> featureFlags,
         IOptions<CachingConfig> cachingConfig,
-        IOptions<ExecutionConfig> executionConfig)
+        IOptions<ExecutionConfig> executionConfig,
+        IReportRepository? reportRepository = null)
     {
         _runRepository = runRepository;
         _configManager = configManager;
@@ -102,6 +105,7 @@ public class PipelineOrchestrator : IPipelineOrchestrator
         _featureFlags = featureFlags.Value;
         _cachingConfig = cachingConfig.Value;
         _executionConfig = executionConfig.Value;
+        _reportRepository = reportRepository;
     }
 
     public async Task<Guid> StartRunAsync(RunRequest request, CancellationToken ct = default)
@@ -109,6 +113,7 @@ public class PipelineOrchestrator : IPipelineOrchestrator
         var run = new Run
         {
             Id = Guid.NewGuid(),
+            WorkspaceId = request.WorkspaceId,
             CorrelationId = Guid.NewGuid(),
             Environment = request.Environment,
             Status = RunStatus.Queued,
@@ -191,6 +196,9 @@ public class PipelineOrchestrator : IPipelineOrchestrator
             return;
         }
         run.CorrelationId = run.CorrelationId == Guid.Empty ? Guid.NewGuid() : run.CorrelationId;
+        workspaceId ??= run.WorkspaceId;
+        if (run.WorkspaceId is null && workspaceId is not null)
+            run.WorkspaceId = workspaceId;
 
         var span = _observability.StartSpan("ExecutePipeline", run.CorrelationId);
         var startTime = DateTime.UtcNow;
@@ -239,8 +247,12 @@ public class PipelineOrchestrator : IPipelineOrchestrator
                         new ExecutionError("STATIC_ANALYSIS_FAILURE", "Critical static analysis findings detected", "StaticAnalysis", null),
                         0, null, null),
                     null, null, staticResult, null);
-                _reportGenerator.Generate(failureInput);
+                await SaveReportAsync(_reportGenerator.Generate(failureInput), ct);
 
+                var criticalIds = string.Join(", ", staticResult.Checkov.Failed
+                    .Where(c => c.Severity is "critical" or "high").Select(c => c.CheckId).Distinct().Take(10));
+                run.Error = new ExecutionError("STATIC_ANALYSIS_FAILURE",
+                    $"Critical static analysis findings detected: {criticalIds}", "StaticAnalysis", null);
                 await FailRunAsync(run, "Critical static analysis findings detected", "StaticAnalysis", ct);
                 return;
             }
@@ -303,6 +315,8 @@ public class PipelineOrchestrator : IPipelineOrchestrator
             }
 
             // Merge variable sets for this workspace (variable sets + workspace variables)
+            // The merged set is passed to the execution engine, so variable sets and environment
+            // overrides really reach Terraform (previously they were computed and only logged).
             MergedVariables? mergedVariables = null;
             if (workspaceId.HasValue)
             {
@@ -340,9 +354,18 @@ public class PipelineOrchestrator : IPipelineOrchestrator
                 // Pass tfvars path if stored in SourceRef.CommitSha (workspace-triggered runs)
                 TfvarsFilePath: run.SourceRef?.CommitSha is not null && run.SourceRef.CommitSha.EndsWith(".json")
                     ? run.SourceRef.CommitSha : null,
-                WorkspaceId: workspaceId);
+                WorkspaceId: workspaceId,
+                RefreshFirst: false,
+                Variables: mergedVariables is null ? null : TerraformValidation.Infrastructure.Execution.ExecutionEnvironmentBuilder.FromMerged(mergedVariables));
 
             var executionResult = await _executionEngine.ExecuteAsync(executionRequest, ct);
+            run.ExecutionLogs = executionResult.Logs;
+            if (executionResult.TerraformVersion is not null) run.TerraformVersion = executionResult.TerraformVersion;
+            if (executionResult.ProviderVersions is { Count: > 0 }) run.ProviderVersions = executionResult.ProviderVersions;
+
+            // Sensitive values are masked before the plan is analysed, stored, reported or sent to
+            // webhooks and the AI assistant (Requirements 11.3, 22.2).
+            var maskedPlanJson = TerraformValidation.Infrastructure.Analysis.PlanSensitiveValueMasker.Mask(executionResult.PlanJson);
 
             if (executionResult.Status != ExecutionStatus.Success)
             {
@@ -357,7 +380,7 @@ public class PipelineOrchestrator : IPipelineOrchestrator
                 var failInput = new ReportInput(
                     run.Id, run.CorrelationId, run.Environment,
                     executionResult, null, null, staticResult, null);
-                _reportGenerator.Generate(failInput);
+                await SaveReportAsync(_reportGenerator.Generate(failInput), ct);
 
                 var failStatus = executionResult.Status == ExecutionStatus.TimedOut
                     ? RunStatus.TimedOut
@@ -390,10 +413,9 @@ public class PipelineOrchestrator : IPipelineOrchestrator
             DtoCostEstimate? costEstimate = null;
 
             // Parse plan JSON for analysis
-            if (executionResult.PlanArtifact is not null)
+            if (executionResult.PlanArtifact is not null && maskedPlanJson is not null)
             {
-                var planJsonStr = executionResult.PlanJson ?? "{}";
-                using var planDoc = JsonDocument.Parse(planJsonStr);
+                using var planDoc = JsonDocument.Parse(maskedPlanJson);
 
                 var analysisTasks = new List<Task>();
 
@@ -418,14 +440,14 @@ public class PipelineOrchestrator : IPipelineOrchestrator
             RunStatus finalStatus = RunStatus.Success;
             Application.DTOs.PolicyEvaluationResult? policyEvalResult = null;
 
-            if (_featureFlags.EnablePolicyChecks && executionResult.PlanArtifact is not null)
+            if (_featureFlags.EnablePolicyChecks && executionResult.PlanArtifact is not null && maskedPlanJson is not null)
             {
                 try
                 {
                     await UpdateRunStatusAsync(run, RunStatus.Running, PipelineStage.Policy, ct);
                     await _eventPublisher.PublishRunStatusAsync(runId, PipelineStage.Policy, RunStatus.Running, ct);
 
-                    var planJsonForPolicy = executionResult.PlanJson ?? "{}";
+                    var planJsonForPolicy = maskedPlanJson;
                     using var policyPlanDoc = JsonDocument.Parse(planJsonForPolicy);
 
                     // Determine org ID from workspace or default
@@ -485,12 +507,28 @@ public class PipelineOrchestrator : IPipelineOrchestrator
 
             var reportInput = new ReportInput(
                 run.Id, run.CorrelationId, run.Environment,
-                executionResult, planAnalysis, null, staticResult, costEstimate);
+                executionResult, planAnalysis, ReportPersistence.ToPolicyResult(policyEvalResult), staticResult, costEstimate);
             var report = _reportGenerator.Generate(reportInput);
+            await SaveReportAsync(report, ct);
 
-            // Store plan JSON and execution logs on the run for the API
-            run.PlanJson = executionResult.PlanJson;
+            // Store the masked plan JSON and execution logs on the run for the API
+            run.PlanJson = maskedPlanJson;
             run.ExecutionLogs = executionResult.Logs;
+
+            // Local-apply runs are applied to LocalStack by the engine (Requirement 4.3).
+            if (executionResult.Apply is { } apply)
+            {
+                run.ApplyStatus = apply.Succeeded ? "success" : "failed";
+                run.ApplyOutput = apply.Output;
+                run.ApplyError = apply.Error;
+                run.ApplyStartedAt ??= DateTime.UtcNow;
+                run.ApplyCompletedAt = DateTime.UtcNow;
+                if (!apply.Succeeded)
+                {
+                    finalStatus = RunStatus.Failed;
+                    run.Error = new ExecutionError("LOCAL_APPLY_FAILED", apply.Error ?? "terraform apply failed against LocalStack", "Apply", null);
+                }
+            }
             _logger.LogInformation("Run {RunId}: PlanJson length={PlanLen}, Logs count={LogCount}",
                 runId, executionResult.PlanJson?.Length ?? 0, executionResult.Logs?.Count ?? 0);
 
@@ -502,7 +540,7 @@ public class PipelineOrchestrator : IPipelineOrchestrator
             {
                 try
                 {
-                    var costPlanJson = executionResult.PlanJson ?? "{}";
+                    var costPlanJson = maskedPlanJson ?? "{}";
                     var breakdown = await _costEstimatorService.EstimateAsync(runId, costPlanJson, ct);
                     _logger.LogInformation("Run {RunId}: cost estimate persisted (status={Status}, total={Total})",
                         runId, breakdown.Status, breakdown.TotalMonthlyCost);
@@ -659,6 +697,26 @@ public class PipelineOrchestrator : IPipelineOrchestrator
         catch (Exception ex)
         {
             _logger.LogError(ex, "Run {RunId}: failed to enqueue outbox event for status {Status}", run.Id, status);
+        }
+    }
+
+    /// <summary>
+    /// Stores the run's report (Requirement 13). One report per run: a re-executed run replaces its
+    /// earlier report. Persistence failures are logged and never fail the run.
+    /// </summary>
+    private async Task SaveReportAsync(ReportDto report, CancellationToken ct)
+    {
+        if (_reportRepository is null) return;
+        try
+        {
+            var existing = await _dbContext.Reports.FirstOrDefaultAsync(r => r.RunId == report.RunId, ct);
+            if (existing is not null)
+                _dbContext.Reports.Remove(existing);
+            await _reportRepository.AddAsync(ReportPersistence.ToEntity(report), ct);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to store the report for run {RunId}", report.RunId);
         }
     }
 

@@ -1,0 +1,13 @@
+.panel { border-radius: var(--radius-lg); overflow: hidden; box-shadow: var(--shadow-ring); background: var(--surface-bg); margin-top: var(--space-4); }
+.header { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; padding: var(--space-3) var(--space-4); background: var(--frosted); border-bottom: 1px solid var(--border-color); }
+.title { font-weight: var(--font-weight-semibold); font-size: var(--font-size-base); color: var(--text-primary); }
+.meta { font-size: var(--font-size-xs); color: var(--text-muted); margin-left: auto; }
+.badge { display: inline-flex; padding: var(--space-1) var(--space-2); border-radius: var(--radius-full); font-size: var(--font-size-xs); font-weight: var(--font-weight-medium); }
+.badgePass { background: var(--badge-success-bg); color: var(--color-success); }
+.badgeFail { background: var(--badge-error-bg); color: var(--color-error); }
+.badgeWarn { background: var(--badge-warning-bg, rgba(245,158,11,0.1)); color: var(--color-warning, #f59e0b); }
+.notices { margin: 0; padding: var(--space-3) var(--space-4) var(--space-3) var(--space-8); font-size: var(--font-size-sm); color: var(--text-secondary); background: rgba(245,158,11,0.05); border-bottom: 1px solid var(--border-color); }
+.table { width: 100%; border-collapse: collapse; font-size: var(--font-size-sm); }
+.table th { text-align: left; font-weight: var(--font-weight-medium); color: var(--text-muted); padding: var(--space-2) var(--space-4); border-bottom: 1px solid var(--border-color); }
+.table td { padding: var(--space-2) var(--space-4); border-bottom: 1px solid var(--border-color); color: var(--text-primary); vertical-align: top; }
+.table tr:last-child td { border-bottom: none; }

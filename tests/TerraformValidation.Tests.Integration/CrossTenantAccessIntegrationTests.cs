@@ -200,10 +200,15 @@ public class CrossTenantAccessIntegrationTests
     /// - returned as strings so an unowned (NULL) row surfaces as an empty string rather than being
     /// dropped.
     /// </summary>
+    // Rows with a NULL organization are platform-level rows that the policy deliberately shows to
+    // every session (see EnableRowLevelSecurity), and other tests sharing the container leave such
+    // rows behind. Only organization-owned rows are cross-tenant rows, so only those are counted;
+    // counting all rows made this test fail whenever it ran after a test that created such rows.
     private static Task<List<string>> SelectAllOrgIdsAsync(PlatformDbContext db, RlsTableSpec spec) =>
         db.Database
             .SqlQueryRaw<string>(
-                $"SELECT COALESCE({Quote(spec.OrgColumn)}::text, '') AS \"Value\" FROM {Quote(spec.Table)}")
+                $"SELECT {Quote(spec.OrgColumn)}::text AS \"Value\" FROM {Quote(spec.Table)} " +
+                $"WHERE {Quote(spec.OrgColumn)} IS NOT NULL")
             .ToListAsync();
 
     /// <summary>

@@ -51,13 +51,18 @@ public class PlanAnalyzer : IPlanAnalyzer
                 continue;
 
             var changeType = CategorizeChange(actions);
+            var isReplace = actions.Contains("delete") && actions.Contains("create");
             var riskLevel = ClassifyRisk(rc.Type, changeType);
             var riskReasons = BuildRiskReasons(rc.Type, changeType, riskLevel);
+            if (isReplace)
+                riskReasons.Insert(0, "Resource will be replaced (destroyed and re-created)");
 
             var before = ConvertJsonElementToDict(rc.Change.Before);
             var after = ConvertJsonElementToDict(rc.Change.After);
 
-            switch (changeType)
+            // Count like Terraform's summary: a replace is one add and one destroy.
+            if (isReplace) { creates++; destroys++; }
+            else switch (changeType)
             {
                 case "create": creates++; break;
                 case "update": updates++; break;
@@ -80,7 +85,7 @@ public class PlanAnalyzer : IPlanAnalyzer
             : RiskLevel.Low;
 
         var summary = new PlanSummary(
-            TotalChanges: creates + updates + destroys,
+            TotalChanges: resourceChanges.Count, // resources changed (a replace counts once)
             Creates: creates,
             Updates: updates,
             Destroys: destroys);

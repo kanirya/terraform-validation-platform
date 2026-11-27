@@ -29,6 +29,7 @@ tfplan
 tfplan-*
 tfrefresh
 _platform_*.tf
+.tfvp-agent-backups/
 crash.log
 
 # Environment

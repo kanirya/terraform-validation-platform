@@ -8,12 +8,23 @@ interface AiChatPanelProps {
   workspaceId: string;
 }
 
-function renderMarkdown(md: string): string {
-  let html = md;
-  // Fenced code blocks
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+// Chat text comes from users and from the AI model (which can be steered by text inside Terraform
+// files), so everything is HTML-escaped first and only http(s) links are turned into anchors.
+export function renderMarkdown(md: string): string {
+  let html = escapeHtml(md);
+  // Fenced code blocks (content is already escaped)
   html = html.replace(/```(\w*)\n([\s\S]*?)```/g, (_, lang, code) => {
-    const cls = lang ? ` class="language-${lang}"` : '';
-    return `<pre><code${cls}>${code.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</code></pre>`;
+    const cls = lang && /^[\w-]+$/.test(lang) ? ` class="language-${lang}"` : '';
+    return `<pre><code${cls}>${code}</code></pre>`;
   });
   // Inline code
   html = html.replace(/`([^`]+)`/g, '<code class="inline-code">$1</code>');
@@ -26,7 +37,8 @@ function renderMarkdown(md: string): string {
   // Italic
   html = html.replace(/\*(.+?)\*/g, '<em>$1</em>');
   // Links
-  html = html.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  html = html.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (match, text, url) =>
+    /^https?:\/\//i.test(url) ? `<a href="${url}" target="_blank" rel="noopener noreferrer">${text}</a>` : match);
   // Unordered lists
   html = html.replace(/^- (.+)$/gm, '<li>$1</li>');
   html = html.replace(/(<li>.*<\/li>\n?)+/g, '<ul>$&</ul>');

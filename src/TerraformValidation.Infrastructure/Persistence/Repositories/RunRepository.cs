@@ -45,6 +45,25 @@ public class RunRepository : IRunRepository
         return await query.OrderByDescending(r => r.CreatedAt).ToListAsync(ct);
     }
 
+    public async Task<List<Run>> ListAsync(RunFilters filters, IReadOnlyCollection<Guid>? workspaceIds, CancellationToken ct = default)
+    {
+        var query = _db.Runs.AsNoTracking().AsQueryable();
+        if (workspaceIds is not null)
+        {
+            var ids = workspaceIds.ToList();
+            query = query.Where(r => r.WorkspaceId != null && ids.Contains(r.WorkspaceId.Value));
+        }
+        if (filters.Environment is not null)
+            query = query.Where(r => r.Environment == filters.Environment);
+        if (filters.Status is not null)
+            query = query.Where(r => r.Status == filters.Status);
+        if (filters.InitiatedBy is not null)
+            query = query.Where(r => r.InitiatedBy == filters.InitiatedBy);
+        if (filters.DateRange is not null)
+            query = query.Where(r => r.CreatedAt >= filters.DateRange.From && r.CreatedAt <= filters.DateRange.To);
+        return await query.OrderByDescending(r => r.CreatedAt).ToListAsync(ct);
+    }
+
     public async Task<Run?> GetLatestByWorkspaceAsync(Guid workspaceId, CancellationToken ct = default)
     {
         return await _db.Runs

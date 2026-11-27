@@ -1,109 +1,81 @@
-using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.EntityFrameworkCore;
 using TerraformValidation.Infrastructure.Persistence;
 
-// Re-export for convenience — controllers can use either the TypeFilter pattern or this helper attribute.
-
 namespace TerraformValidation.Infrastructure.Auth;
 
 /// <summary>
 /// Action filter that enforces workspace-level permissions.
 /// Use via [TypeFilter(typeof(WorkspacePermissionAttribute), Arguments = new object[] { "plan" })].
-/// Extracts workspaceId from route ("workspaceId" or "id"), resolves the user's effective
-/// permissions, and returns 403 if the required permission flag is not set.
-/// In local/dev mode, users with the "admin" role claim bypass the check.
+/// The workspace comes from the route ("workspaceId" or "id"), from the run in the route ("runId",
+/// using the run's own workspace), or from a <c>WorkspaceId</c> property of the request body.
+/// Only the synthetic local-mode identity skips the check; org admins are handled by the resolver,
+/// which limits them to workspaces of their own organization.
 /// </summary>
 public class WorkspacePermissionAttribute : IAsyncActionFilter
 {
     private readonly string _requiredPermission;
     private readonly WorkspacePermissionResolver _resolver;
     private readonly PlatformDbContext _db;
+    private readonly bool _localMode;
 
     public WorkspacePermissionAttribute(
         string requiredPermission,
         WorkspacePermissionResolver resolver,
-        PlatformDbContext db)
+        PlatformDbContext db,
+        Microsoft.Extensions.Configuration.IConfiguration? configuration = null)
     {
         _requiredPermission = requiredPermission;
         _resolver = resolver;
         _db = db;
+        _localMode = (configuration?["Platform:DeploymentMode"] ?? "cloud").Equals("local", StringComparison.OrdinalIgnoreCase);
     }
 
     public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
     {
         var user = context.HttpContext.User;
 
-        // Local/dev mode: synthetic admin identity bypass
-        if (user.IsInRole("admin"))
+        // Local mode is single-user: every request may act on every workspace.
+        if (_localMode || WorkspaceAccessService.IsLocalIdentity(user))
         {
             await next();
             return;
         }
 
-        // Extract userId from JWT claims
-        var userIdClaim = user.FindFirst(ClaimTypes.NameIdentifier)?.Value
-                       ?? user.FindFirst("sub")?.Value;
-
-        if (string.IsNullOrEmpty(userIdClaim) || !Guid.TryParse(userIdClaim, out var userId))
+        var userId = WorkspaceAccessService.GetUserId(user);
+        if (userId is null)
         {
-            context.Result = new ObjectResult(new
-            {
-                error = new { code = "FORBIDDEN", message = "Unable to identify user from token" }
-            })
-            { StatusCode = StatusCodes.Status403Forbidden };
+            context.Result = Forbidden("Unable to identify user from token");
             return;
         }
 
-        // Extract workspaceId from route or resolve from runId
-        Guid? workspaceId = ExtractWorkspaceIdFromRoute(context);
+        var workspaceId = ExtractWorkspaceIdFromRoute(context)
+            ?? await ResolveWorkspaceIdFromRunAsync(context)
+            ?? ExtractWorkspaceIdFromBody(context);
 
         if (workspaceId is null)
         {
-            // Try to resolve from runId route parameter (for RunsController endpoints)
-            workspaceId = await ResolveWorkspaceIdFromRunAsync(context);
-        }
-
-        if (workspaceId is null)
-        {
-            // Try to resolve from request body (for destroy endpoint with DestroyRequest)
-            workspaceId = ExtractWorkspaceIdFromBody(context);
-        }
-
-        if (workspaceId is null)
-        {
-            context.Result = new ObjectResult(new
-            {
-                error = new { code = "FORBIDDEN", message = "Unable to determine workspace for permission check" }
-            })
-            { StatusCode = StatusCodes.Status403Forbidden };
+            context.Result = Forbidden("Unable to determine workspace for permission check");
             return;
         }
 
-        var permissions = await _resolver.ResolveAsync(userId, workspaceId.Value);
-
-        if (permissions is null || !HasPermission(permissions, _requiredPermission))
+        var permissions = await _resolver.ResolveAsync(userId.Value, workspaceId.Value);
+        if (permissions is null || !WorkspaceAccessService.HasPermission(permissions, _requiredPermission))
         {
-            context.Result = new ObjectResult(new
-            {
-                error = new
-                {
-                    code = "FORBIDDEN",
-                    message = $"You do not have '{_requiredPermission}' permission on this workspace"
-                }
-            })
-            { StatusCode = StatusCodes.Status403Forbidden };
+            context.Result = Forbidden($"You do not have '{_requiredPermission}' permission on this workspace");
             return;
         }
 
         await next();
     }
 
+    private static ObjectResult Forbidden(string message) =>
+        new(new { error = new { code = "FORBIDDEN", message } }) { StatusCode = StatusCodes.Status403Forbidden };
+
     private static Guid? ExtractWorkspaceIdFromRoute(ActionExecutingContext context)
     {
-        // Try "workspaceId" first, then "id"
         if (context.RouteData.Values.TryGetValue("workspaceId", out var wsVal)
             && Guid.TryParse(wsVal?.ToString(), out var wsId))
         {
@@ -128,44 +100,33 @@ public class WorkspacePermissionAttribute : IAsyncActionFilter
         }
 
         var run = await _db.Runs.AsNoTracking().FirstOrDefaultAsync(r => r.Id == runId);
-        if (run?.SourceRef?.Repository is null) return null;
+        if (run is null) return null;
+        if (run.WorkspaceId is { } wsId) return wsId;
+        if (run.SourceRef?.Repository is null) return null;
 
-        var workspace = await _db.Workspaces.AsNoTracking()
-            .FirstOrDefaultAsync(w => w.TerraformDirectoryPath == run.SourceRef.Repository);
-
-        return workspace?.Id;
+        // Older runs without a workspace id: only an unambiguous directory match counts.
+        var matches = await _db.Workspaces.AsNoTracking()
+            .Where(w => w.TerraformDirectoryPath == run.SourceRef.Repository)
+            .Select(w => w.Id)
+            .Take(2)
+            .ToListAsync();
+        return matches.Count == 1 ? matches[0] : null;
     }
 
     private static Guid? ExtractWorkspaceIdFromBody(ActionExecutingContext context)
     {
-        // Look for a WorkspaceId property in action arguments (e.g., DestroyRequest)
         foreach (var arg in context.ActionArguments.Values)
         {
             if (arg is null) continue;
 
             var prop = arg.GetType().GetProperty("WorkspaceId");
-            if (prop is not null && prop.PropertyType == typeof(Guid))
-            {
-                return (Guid)prop.GetValue(arg)!;
-            }
+            if (prop is null) continue;
+            var value = prop.GetValue(arg);
+            if (value is Guid g && g != Guid.Empty) return g;
+            if (value is string s && Guid.TryParse(s, out var parsed)) return parsed;
         }
 
         return null;
-    }
-
-    private static bool HasPermission(EffectivePermissionsDto permissions, string requiredPermission)
-    {
-        return requiredPermission.ToLowerInvariant() switch
-        {
-            "plan" => permissions.CanPlan,
-            "apply" => permissions.CanApply,
-            "destroy" => permissions.CanDestroy,
-            "variables" => permissions.CanManageVariables,
-            "settings" => permissions.CanManageSettings,
-            "delete" => permissions.CanDelete,
-            "read" => true, // any resolved permission means at least read access
-            _ => false
-        };
     }
 }
 

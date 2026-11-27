@@ -24,8 +24,11 @@ public class VariableMerger : IVariableMerger
             .Select(w => w.EnvironmentTier)
             .FirstOrDefaultAsync(ct) ?? "development";
 
-        // 1. Get workspace variables from DB
+        // 1. Get workspace variables from DB. AsNoTracking is required: tier overrides are applied
+        //    to these objects in memory below, and a tracked entity would write the override value
+        //    back into the base variable on the next SaveChanges in this scope.
         var workspaceVars = await _db.WorkspaceVariables
+            .AsNoTracking()
             .Where(v => v.WorkspaceId == workspaceId)
             .ToListAsync(ct);
 
@@ -53,14 +56,23 @@ public class VariableMerger : IVariableMerger
         var mergedTerraform = new Dictionary<string, string>();
         var mergedEnvironment = new Dictionary<string, string>();
         var auditSources = new List<VariableSource>();
+        // Sensitivity is tracked per key and category ("terraform:db_password" / "environment:AWS_SECRET_ACCESS_KEY")
+        // so that a higher-precedence non-sensitive value correctly replaces a sensitive one.
+        var sensitiveByKey = new Dictionary<string, bool>(StringComparer.Ordinal);
+
+        void Add(string category, string key, string value, bool sensitive)
+        {
+            var dict = GetDictionaryForCategory(category, mergedTerraform, mergedEnvironment);
+            dict[key] = value;
+            sensitiveByKey[(category == "terraform" ? "terraform:" : "environment:") + key] = sensitive;
+        }
 
         // Start with lowest precedence: global sets (alphabetical order)
         foreach (var set in globalSets)
         {
             foreach (var variable in set.Variables)
             {
-                var dict = GetDictionaryForCategory(variable.Category, mergedTerraform, mergedEnvironment);
-                dict[variable.Key] = variable.Value;
+                Add(variable.Category, variable.Key, variable.Value, variable.Sensitive);
                 auditSources.Add(new VariableSource(variable.Key, "global-variable-set", set.Name));
             }
         }
@@ -70,8 +82,7 @@ public class VariableMerger : IVariableMerger
         {
             foreach (var variable in set.Variables)
             {
-                var dict = GetDictionaryForCategory(variable.Category, mergedTerraform, mergedEnvironment);
-                dict[variable.Key] = variable.Value;
+                Add(variable.Category, variable.Key, variable.Value, variable.Sensitive);
                 auditSources.Add(new VariableSource(variable.Key, "workspace-specific-variable-set", set.Name));
             }
         }
@@ -80,8 +91,7 @@ public class VariableMerger : IVariableMerger
         // Values already reflect any tier-specific override applied above.
         foreach (var variable in workspaceVars)
         {
-            var dict = GetDictionaryForCategory(variable.Category, mergedTerraform, mergedEnvironment);
-            dict[variable.Key] = variable.Value;
+            Add(variable.Category, variable.Key, variable.Value, variable.Sensitive);
 
             var isOverridden = overriddenVarIds.Contains(variable.Id);
             auditSources.Add(new VariableSource(
@@ -90,7 +100,12 @@ public class VariableMerger : IVariableMerger
                 isOverridden ? environmentTier : "workspace"));
         }
 
-        return new MergedVariables(mergedTerraform, mergedEnvironment, auditSources);
+        var sensitiveKeys = sensitiveByKey
+            .Where(kv => kv.Value)
+            .Select(kv => kv.Key[(kv.Key.IndexOf(':') + 1)..])
+            .ToHashSet(StringComparer.Ordinal);
+
+        return new MergedVariables(mergedTerraform, mergedEnvironment, auditSources, sensitiveKeys);
     }
 
     /// <summary>

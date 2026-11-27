@@ -20,10 +20,11 @@ public class SearchService : ISearchService
         _db = db;
     }
 
-    public async Task<SearchResult<Run>> SearchAsync(SearchQuery query, CancellationToken ct = default)
+    public async Task<SearchResult<Run>> SearchAsync(SearchQuery query, CancellationToken ct = default, IReadOnlyCollection<Guid>? readableWorkspaceIds = null)
     {
         var filters = BuildFilters(query);
-        var runs = await _runRepository.ListAsync(filters, ct);
+        // Tenant scoping happens in the query; the org-scoping step below did not restrict anything.
+        var runs = await _runRepository.ListAsync(filters, readableWorkspaceIds, ct);
 
         // Org scoping: filter runs by workspace OrganizationId
         runs = await ApplyOrgScoping(runs, query, ct);
@@ -35,8 +36,8 @@ public class SearchService : ISearchService
             var ws = await _db.Workspaces.AsNoTracking().FirstOrDefaultAsync(w => w.Id == wsId, ct);
             if (ws is not null)
             {
-                runs = runs.Where(r =>
-                    r.SourceRef?.Repository == ws.TerraformDirectoryPath).ToList();
+                runs = runs.Where(r => r.WorkspaceId == wsId ||
+                    (r.WorkspaceId == null && r.SourceRef?.Repository == ws.TerraformDirectoryPath)).ToList();
             }
             else
             {

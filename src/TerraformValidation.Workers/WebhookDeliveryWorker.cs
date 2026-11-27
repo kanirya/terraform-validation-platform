@@ -164,43 +164,9 @@ public class WebhookDeliveryWorker : BackgroundService
         }
     }
 
-    private static async Task<bool> IsUrlSafe(string url)
-    {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return false;
-        if (uri.Scheme != "https" && uri.Scheme != "http") return false;
-        if (uri.IsLoopback) return false;
-        if (uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase)) return false;
-
-        // Block private/reserved IP ranges
-        if (System.Net.IPAddress.TryParse(uri.Host, out var ip))
-        {
-            var bytes = ip.GetAddressBytes();
-            if (bytes[0] == 10) return false; // 10.0.0.0/8
-            if (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) return false; // 172.16.0.0/12
-            if (bytes[0] == 192 && bytes[1] == 168) return false; // 192.168.0.0/16
-            if (bytes[0] == 169 && bytes[1] == 254) return false; // 169.254.0.0/16 (link-local/IMDS)
-            if (bytes[0] == 127) return false; // 127.0.0.0/8
-            if (bytes[0] == 0) return false; // 0.0.0.0/8
-        }
-
-        // Also resolve hostname and check resolved IPs
-        try
-        {
-            var addresses = await System.Net.Dns.GetHostAddressesAsync(uri.Host);
-            foreach (var addr in addresses)
-            {
-                var b = addr.GetAddressBytes();
-                if (b.Length < 4) continue;
-                if (b[0] == 10 || (b[0] == 172 && b[1] >= 16 && b[1] <= 31) ||
-                    (b[0] == 192 && b[1] == 168) || (b[0] == 169 && b[1] == 254) ||
-                    b[0] == 127 || b[0] == 0)
-                    return false;
-            }
-        }
-        catch { return false; } // DNS resolution failure = unsafe
-
-        return true;
-    }
+    // IPv4 and IPv6 private/loopback/link-local/metadata addresses are refused, for literal hosts and resolved names.
+    private static Task<bool> IsUrlSafe(string url) =>
+        TerraformValidation.Infrastructure.Services.OutboundUrlGuard.IsSafeAsync(url);
 
     private record WebhookQueueItem(
         Guid DeliveryId,

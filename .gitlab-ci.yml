@@ -1,82 +1,59 @@
 stages:
   - validate
 
-variables:
-  TFVP_ENVIRONMENT: ${TFVP_ENVIRONMENT:-dev}
+# Runs a plan through the Terraform Validation Platform and blocks the merge request when the run
+# fails, a blocking policy is violated, or the plan contains high-risk changes (the report's ciGate).
+#
+# CI/CD variables:
+#   TFVP_API_URL        URL of the platform API
+#   TFVP_WORKSPACE_ID   id of the platform workspace for this project (a VCS-backed workspace; the
+#                       platform pulls the branch configured on that workspace before planning)
+#   TFVP_API_TOKEN      API token of a user with "plan" permission on the workspace (masked)
 
 terraform-validation:
   stage: validate
-  image: curlimages/curl:latest
+  image: alpine:3.20
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  before_script:
+    - apk add --no-cache curl jq
   script:
     - |
-      # Trigger validation run
-      RESPONSE=$(curl -sf -X POST "${TFVP_API_URL}/api/v1/runs" \
-        -H "Authorization: Bearer ${TFVP_API_TOKEN}" \
-        -H "Content-Type: application/json" \
-        -d "{
-          \"environment\": \"${TFVP_ENVIRONMENT}\",
-          \"mode\": \"PlanOnly\",
-          \"sourceRef\": {
-            \"repository\": \"${CI_PROJECT_PATH}\",
-            \"commitSha\": \"${CI_COMMIT_SHA}\"
-          },
-          \"initiatedBy\": \"gitlab-ci\"
-        }")
+      if [ -z "${TFVP_WORKSPACE_ID}" ]; then
+        echo "Set the TFVP_WORKSPACE_ID CI/CD variable"
+        exit 1
+      fi
+      RESPONSE=$(curl -sfS -X POST "${TFVP_API_URL}/api/v1/workspaces/${TFVP_WORKSPACE_ID}/runs" \
+        -H "Authorization: Bearer ${TFVP_API_TOKEN}")
       RUN_ID=$(echo "$RESPONSE" | jq -r '.runId')
+      if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
+        echo "Could not start a run: ${RESPONSE}"
+        exit 1
+      fi
       echo "Triggered run: ${RUN_ID}"
 
-    - |
-      # Poll for result
-      MAX_ATTEMPTS=60
-      POLL_INTERVAL=10
       STATUS=""
-
-      for i in $(seq 1 $MAX_ATTEMPTS); do
-        RESULT=$(curl -sf "${TFVP_API_URL}/api/v1/runs/${RUN_ID}" \
-          -H "Authorization: Bearer ${TFVP_API_TOKEN}")
-        STATUS=$(echo "$RESULT" | jq -r '.status')
-        echo "Attempt ${i}/${MAX_ATTEMPTS}: status=${STATUS}"
-
+      for i in $(seq 1 90); do
+        STATUS=$(curl -sfS "${TFVP_API_URL}/api/v1/runs/${RUN_ID}" \
+          -H "Authorization: Bearer ${TFVP_API_TOKEN}" | jq -r '.status')
+        echo "Attempt ${i}/90: status=${STATUS}"
         case "$STATUS" in
-          Success|Failed|TimedOut|Cancelled) break ;;
+          Success|Failed|TimedOut|Cancelled|PolicyFailed|PolicyOverrideRequired) break ;;
         esac
-
-        if [ "$i" -eq "$MAX_ATTEMPTS" ]; then
+        if [ "$i" -eq 90 ]; then
           echo "Timed out waiting for run to complete"
           exit 1
         fi
-
-        sleep $POLL_INTERVAL
+        sleep 10
       done
 
-    - |
-      # Fetch report and evaluate
-      REPORT=$(curl -sf "${TFVP_API_URL}/api/v1/runs/${RUN_ID}/report" \
+      REPORT=$(curl -sfS "${TFVP_API_URL}/api/v1/runs/${RUN_ID}/report" \
         -H "Authorization: Bearer ${TFVP_API_TOKEN}")
-      echo "$REPORT" | jq .
+      echo "$REPORT" | jq '{planSummary, ciGate, policyViolations, staticAnalysis: {notices: .staticAnalysis.notices, hasCriticalFindings: .staticAnalysis.hasCriticalFindings}}'
 
-      VIOLATIONS=$(echo "$REPORT" | jq '.policyViolations | length // 0')
-      HIGH_RISK=$(echo "$REPORT" | jq '[.riskClassifications[]? | select(.riskLevel == "High")] | length')
-
-      echo "Run status: ${STATUS}"
-      echo "Policy violations: ${VIOLATIONS}"
-      echo "High risk changes: ${HIGH_RISK}"
-
-      if [ "$STATUS" != "Success" ]; then
-        echo "Terraform validation failed with status: ${STATUS}"
+      if [ "$(echo "$REPORT" | jq -r '.ciGate.passed')" != "true" ]; then
+        echo "$REPORT" | jq -r '.ciGate.reasons[]'
+        echo "Terraform validation failed (run status: ${STATUS}) — merge blocked"
         exit 1
       fi
-
-      if [ "$VIOLATIONS" -gt 0 ]; then
-        echo "${VIOLATIONS} policy violation(s) detected — merge blocked"
-        exit 1
-      fi
-
-      if [ "$HIGH_RISK" -gt 0 ]; then
-        echo "${HIGH_RISK} high-risk change(s) detected — merge blocked"
-        exit 1
-      fi
-
       echo "Terraform validation passed"

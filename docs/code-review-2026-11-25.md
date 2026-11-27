@@ -140,3 +140,74 @@ SAML/OIDC validation details, AI model providers, module registry, Visual Infra 
 1. For the university project (local mode): C4, C5, H1, H2, H3, H7, then H4 to H6. The proposal's core claims (apply blocked, local apply, static-analysis halt, unified report) depend on these.
 2. Before any hosted deployment: C1, C2, C3, M1, M2, M7.
 3. Then the remaining Medium and Low items, and the package upgrades (M12).
+
+---
+
+## 8. Fix status (2026-11-27)
+
+All changes are in the git repository created for this work (baseline commit `18c5268`, fixes in the commit after it).
+"Verified" means checked by an automated test or by the end-to-end run described in Section 10.
+
+| ID | Status | What changed |
+|---|---|---|
+| C1 | Fixed, verified | Runner containers stay alive (keep-alive entrypoint), the image is pulled when missing, the plan JSON is returned, run variables reach Terraform, and the container is removed afterwards. `DockerRunnerIntegrationTests` runs a real plan in `hashicorp/terraform:1.9.8`. |
+| C2 | Fixed, partly verified | `JWT_SECRET`, Docker socket and a shared work folder in `docker-compose.prod.yml`; `setup.sh` generates secrets; cloud mode applies migrations at startup (verified: 79 tables, 9 migrations, 34 RLS policies). The Terraform environments must still be supplied by the operator (documented in `deploy/README.md`). The production stack itself was not deployed. |
+| C3 | Fixed, verified | All run endpoints, run search, destroy-status and the AI endpoints check access to the run's workspace; the global `admin` role no longer bypasses workspace checks. Verified with two sign-ups: tenant B gets 0 runs and 404/403 on every tenant-A run and workspace action. Runs still have no organization column, so isolation for runs is enforced by the API, not by row-level security. |
+| C4 | Fixed, verified | Apply and destroy of real AWS are refused unless `Platform:FeatureFlags:AllowRealAwsApply` is true, and each refusal is audited as `security_alert.apply_blocked`. Plans are saved per run (`tfplan-{runId}`): applying an older run applies that run's plan, and a stale plan is rejected by Terraform. Local-apply runs can no longer be applied to real AWS. |
+| C5 | Fixed, verified | Sensitive values in plan JSON are masked before storage (`PlanSensitiveValueMasker`); log lines name variables but never print values; all output is scrubbed of known secrets and AWS key patterns. Terraform's own state file still contains secrets, as it always does. |
+| H1 | Fixed, verified | Reports are stored per run, including real static-analysis results, policy violations and a `ciGate` (pass/fail with reasons). |
+| H2 | Fixed, partly verified | Arguments are passed safely (paths with spaces work); a missing or failing tool is a notice and the scan is never "clean"; Checkov checks listed in `Platform:StaticAnalysis:CriticalCheckIds` halt the run. Not tested with real TFLint/Checkov output because neither is installed on this PC. |
+| H3 | Fixed, verified | Runs store their workspace id; existing runs are linked at startup when the directory match is unambiguous. |
+| H4 | Fixed, verified | Merged variables (variable sets, workspace variables, environment overrides) are passed to the engines, apply, destroy and the AI agent. Overrides are no longer written back into the base variable. |
+| H5 | Fixed, verified | Each Terraform invocation gets its own AWS config folder, deleted afterwards. |
+| H6 | Fixed, verified | Terraform runs in a private working copy; the user's files are never modified (state is copied back after a successful apply). |
+| H7 | Fixed, verified | Local-apply writes a LocalStack provider override in the working copy and applies automatically. Verified: the apply of all 7 planned resources succeeded, and the S3 bucket, SQS queue, DynamoDB table and IAM role were confirmed by listing them in LocalStack. |
+| M1 | Fixed | Concurrency slots are acquired and released per run; blocked jobs return to the head of the queue; Redis uses `noeviction` and persistence. Runs lost from the queue are marked failed by the recovery service after 2 hours (the queue is still not crash-safe). |
+| M2 | Fixed, verified | Apply status and the workspace lock are claimed atomically (two simultaneous applies: 200 and 409); the process is killed on timeout and the lock is released only after it exits; interrupted applies are marked failed after a restart. |
+| M3 | Fixed, verified | The working copy mirrors the source, including deletions; output is drained to the end so large plans cannot block Terraform. |
+| M4 | Fixed | Cancelling a run kills its Terraform processes. |
+| M5 | Fixed | `ciGate` fails on high-risk changes (`Platform:Execution:FailCiGateOnHighRisk`); the GitHub and GitLab templates use it and treat `PolicyFailed` as final. |
+| M6 | Fixed, verified | `InitiatedBy` comes from the signed-in identity; runs need a workspace in cloud mode and an allowed folder in local mode. |
+| M7 | Partly fixed | Production can connect as a non-superuser role (`DB_APP_USER=platform_app`, opt-in). NULL-organization workspaces remain visible to all tenants by design of the existing migration; local mode still uses `EnsureCreated`. |
+| M8 | Fixed, verified | Destroy status requires access to the workspace. |
+| M9 | Fixed, verified | Folder checks require an exact match or a path separator after the root. |
+| M10 | Fixed, verified | Git tokens are sent as an HTTP header through environment configuration; remote URLs no longer contain them, and older clones are cleaned on the next pull. |
+| M11 | Fixed | A per-user (or per-IP) limit applies to the whole API in cloud mode. It uses the ASP.NET Core limiter, not the unused Redis limiter, so limits are per API instance. |
+| M12 | Fixed, verified | `dotnet list package --vulnerable` reports no vulnerable packages. |
+| L1 | Fixed | The unused chat panel escapes HTML and allows only http(s) links. |
+| L2 | Fixed | A replace counts as one add and one destroy, as in Terraform's summary. |
+| L3 | Fixed | Nginx no longer publishes 443 without TLS, keeps security headers on static files and only sends `Connection: upgrade` for WebSockets. |
+| L4 | Partly fixed | IPv6, mapped, carrier-grade-NAT and metadata addresses are refused. DNS rebinding between the check and the connection is still possible. |
+| L5 | Documented | `SETUP_ON_NEW_PC.md` explains how to change `AllowedRoots`; the checked-in paths are unchanged. |
+| L6 | Fixed, verified | The cross-tenant test counts only organization-owned rows; the LSP tests use realistic timeouts. |
+| L7 | Not changed | The specification documents still say .NET 8. |
+
+## 9. AI agent review and fixes
+
+The AI agent (`AiService`, `AiController`, `AwsResourceScanner`) had these problems in addition to the
+items above. All are fixed; A1 to A5 are covered by `AiAgentTests` with a fake AI provider.
+
+| ID | Problem | Fix |
+|---|---|---|
+| A1 | The full Terraform state (database passwords, private keys, access keys) and tfvars files were sent to OpenAI/Anthropic. | `AiContextRedactor` removes `sensitive_attributes`, secret-named attributes, sensitive outputs and provider-private data; every prompt is scrubbed and size-bounded. |
+| A2 | Edits were made in the platform's private working copy, which every run overwrote, so fixes were lost. Commands ran there without credentials or `init`. | Edits are applied to the workspace's own directory, with a backup in `.tfvp-agent-backups/`. Commands run in the working copy with the workspace's credentials, after `init` when needed. |
+| A3 | An edit without `before` text overwrote the whole file with a snippet, deleting the rest. | Existing files change only by exact, unique replacement; new files may be created. |
+| A4 | The agent could add `local-exec`/`remote-exec` provisioners or external data sources, which run programs on the server at the next plan. | Such edits are refused; only Terraform files inside the workspace can be edited (no hidden or platform files, no `..`). |
+| A5 | The command allow-list could be bypassed with flags such as `-chdir`, `-state-out` or `-var-file=../..`; commands could wait for input forever. | Commands are tokenised and passed without a shell; only listed subcommands and flags are accepted; `-input=false` and timeouts are enforced; `import` keeps the user's state file in step. |
+| A6 | No workspace permission checks on AI endpoints; invalid ids crashed with 500. | Reading and scanning need "plan", changing files or state needs "apply"; ids are validated. The multi-model chat checks workspace access too. |
+| A7 | Live scans used the server's default credentials and region, not the workspace's account; lists were not paginated; errors were hidden behind an empty "success". | Scans use the workspace's credentials and region (or LocalStack with `target: "localstack"`), paginate every list call and report errors with a `partial`/`error` status. Separate `aws_s3_bucket_versioning` resources are read, so versioned buckets are not reported as drifted. |
+| A8 | The wildcard-trust-policy check searched the URL-encoded policy text and never matched. | The policy is decoded and parsed. |
+| A9 | Any operator could change the AI provider and API keys for everyone. | `PUT /api/v1/ai/config` is admin-only and validates its input. |
+| A10 | Agent history grew without limit and was not thread-safe; a failed AI call reported the infrastructure as "healthy". | History is capped at 50 per workspace and locked; failures report `unknown`. |
+
+Verified end to end against LocalStack: after a local apply the drift scan reported 3 matched resources;
+after deleting the DynamoDB table, suspending bucket versioning and creating an extra bucket outside
+Terraform, it reported the table as missing, the bucket versioning as drifted (`true -> false`) and the
+extra bucket as not in state.
+
+## 10. How the fixes were verified
+
+- Backend: 903 tests pass (6 projects), including 60 new unit tests in `tests/TerraformValidation.UnitTests/CodeReviewFixes/` and 1 new Docker runner integration test.
+- Frontend: type check passes, 177 tests pass, production build succeeds.
+- End to end: the API was run against throwaway PostgreSQL, Redis and LocalStack containers (removed afterwards) in local mode and in cloud mode, covering local apply, blocked and allowed applies, per-run plans, simultaneous applies, recovery after a restart, drift scans and two-tenant isolation.
+- Not verified: real AWS accounts, real TFLint/Checkov output, the production Docker Compose stack, SSO, and the desktop app build (this PC has no MSVC Build Tools).

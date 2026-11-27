@@ -6,6 +6,13 @@ public interface IAwsResourceScanner
     Task<StateDriftReport> CompareStateWithLiveAsync(Guid workspaceId, CancellationToken ct = default);
     Task<SecurityAuditReport> RunSecurityAuditAsync(Guid workspaceId, CancellationToken ct = default);
     Task<CostScanReport> ScanCostOptimizationsAsync(Guid workspaceId, CancellationToken ct = default);
+
+    // Target: "aws" (the workspace's AWS account, using the workspace's credentials and region),
+    // "localstack" (the emulator, compared with the local-apply state), or null to choose automatically.
+    Task<LiveResourceReport> ScanLiveResourcesAsync(Guid workspaceId, string? target, CancellationToken ct = default);
+    Task<StateDriftReport> CompareStateWithLiveAsync(Guid workspaceId, string? target, CancellationToken ct = default);
+    Task<SecurityAuditReport> RunSecurityAuditAsync(Guid workspaceId, string? target, CancellationToken ct = default);
+    Task<CostScanReport> ScanCostOptimizationsAsync(Guid workspaceId, string? target, CancellationToken ct = default);
 }
 
 public record LiveResourceReport(

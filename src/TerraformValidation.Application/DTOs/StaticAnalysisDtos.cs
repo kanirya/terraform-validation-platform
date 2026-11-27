@@ -1,10 +1,13 @@
 namespace TerraformValidation.Application.DTOs;
 
+/// <param name="Clean">True only when both tools ran and reported nothing.</param>
+/// <param name="Notices">Why a tool did not run or its output could not be read. A non-empty list means the scan is incomplete.</param>
 public record StaticAnalysisResult(
     LintResult Tflint,
     SecurityScanResult Checkov,
     bool HasCriticalFindings,
-    bool Clean);
+    bool Clean,
+    List<string>? Notices = null);
 
 public record LintResult(List<LintIssue> Errors, List<LintIssue> Warnings);
 

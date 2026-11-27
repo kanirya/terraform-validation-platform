@@ -1,7 +1,20 @@
 version: "3.8"
 
+# Production stack for one server. Secrets come from /opt/terraform-platform/.env (created by setup.sh).
+#
+# Required in .env:  DB_PASSWORD, DB_APP_USER, DB_APP_PASSWORD, PLATFORM_APP_PASSWORD, REDIS_PASSWORD,
+#                    JWT_SECRET (32+ characters), DOCKER_GID
+# Optional:          ALLOW_REAL_AWS_APPLY (default false), AI_* keys, CORS_ORIGIN
+#
+# Terraform environments (dev/qa/staging/prod: account ids, role ARNs, state buckets) must be configured,
+# for example in an appsettings.Production.json mounted into the api container or as Platform__Environments__*
+# variables. Without them every run is rejected with "unknown environment".
+
 services:
-  # PostgreSQL Database
+  # PostgreSQL. The image creates POSTGRES_USER as a superuser, and superusers bypass row-level security.
+  # The init script also creates platform_app (NOSUPERUSER NOBYPASSRLS). The API connects as DB_APP_USER:
+  # 'platform' by default; set DB_APP_USER=platform_app and DB_APP_PASSWORD=<PLATFORM_APP_PASSWORD> to have
+  # the database enforce tenant isolation as well (verify background jobs in your environment first).
   postgres:
     image: postgres:16-alpine
     restart: always
@@ -9,8 +22,10 @@ services:
       POSTGRES_DB: platformdb
       POSTGRES_USER: platform
       POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      PLATFORM_APP_PASSWORD: ${PLATFORM_APP_PASSWORD:?Set PLATFORM_APP_PASSWORD in .env}
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./postgres-init:/docker-entrypoint-initdb.d:ro
     ports:
       - "127.0.0.1:5432:5432"
     healthcheck:
@@ -21,22 +36,26 @@ services:
     networks:
       - internal
 
-  # Redis Cache
+  # Redis holds the run queue, locks and counters, so keys must never be evicted.
   redis:
     image: redis:7-alpine
     restart: always
-    command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru --requirepass ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
+    command: redis-server --maxmemory 256mb --maxmemory-policy noeviction --appendonly yes --requirepass ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
+    volumes:
+      - redis_data:/data
     ports:
       - "127.0.0.1:6379:6379"
     healthcheck:
-      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping"]
       interval: 10s
       timeout: 5s
       retries: 5
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
     networks:
       - internal
 
-  # .NET Backend API + Workers
+  # .NET backend API + workers
   api:
     build:
       context: ..
@@ -48,23 +67,36 @@ services:
       redis:
         condition: service_healthy
     environment:
-      - ConnectionStrings__PostgreSQL=Host=postgres;Database=platformdb;Username=platform;Password=${DB_PASSWORD}
+      - ConnectionStrings__PostgreSQL=Host=postgres;Database=platformdb;Username=${DB_APP_USER:-platform};Password=${DB_APP_PASSWORD:?Set DB_APP_PASSWORD in .env}
       - ConnectionStrings__Redis=redis:6379,password=${REDIS_PASSWORD}
+      - Jwt__Secret=${JWT_SECRET:?Set JWT_SECRET (32+ characters) in .env}
       - Platform__DeploymentMode=cloud
+      - Platform__FeatureFlags__EnableLocalstack=false
+      - Platform__FeatureFlags__AllowRealAwsApply=${ALLOW_REAL_AWS_APPLY:-false}
+      # Runner containers bind-mount working copies by host path, so this folder has the same path on
+      # the host and inside the api container.
+      - Platform__Execution__WorkingDirectoryRoot=/opt/terraform-platform/work
+      - Cors__Origins__0=${CORS_ORIGIN:-http://localhost}
       - Ai__Provider=${AI_PROVIDER:-openai}
       - Ai__OpenAiApiKey=${OPENAI_API_KEY:-}
       - Ai__AnthropicApiKey=${ANTHROPIC_API_KEY:-}
       - Ai__Enabled=${AI_ENABLED:-true}
       - ASPNETCORE_ENVIRONMENT=Production
+    # Access to the Docker engine is needed to start runner containers. It is equivalent to root on the
+    # host: keep this server dedicated to the platform.
+    group_add:
+      - "${DOCKER_GID:?Set DOCKER_GID in .env (getent group docker | cut -d: -f3)}"
     volumes:
       - workspace_data:/data/workspaces
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /opt/terraform-platform/work:/opt/terraform-platform/work
     ports:
       - "127.0.0.1:5000:5000"
     networks:
       - internal
-      - terraform-exec
 
-  # React Frontend (built as static files served by Nginx)
+  # React frontend (static files served by Nginx). TLS: terminate HTTPS in front of this container
+  # (for example a load balancer or a host-level Nginx/Caddy with Let's Encrypt).
   frontend:
     image: nginx:alpine
     restart: always
@@ -73,7 +105,6 @@ services:
       - frontend_dist:/usr/share/nginx/html:ro
     ports:
       - "80:80"
-      - "443:443"
     depends_on:
       - api
     networks:
@@ -81,14 +112,10 @@ services:
 
 volumes:
   postgres_data:
+  redis_data:
   workspace_data:
   frontend_dist:
 
 networks:
-  # Internal network for postgres/redis and core services
   internal:
     driver: bridge
-  # Isolated network for terraform execution containers - no external access
-  terraform-exec:
-    driver: bridge
-    internal: true

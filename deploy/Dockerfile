@@ -20,7 +20,9 @@ WORKDIR /app
 # Install Terraform with checksum verification
 ENV TERRAFORM_VERSION=1.9.0
 ENV TERRAFORM_SHA256=ab1544c5609b810e5ea2e26ad8278a0e4cf0d86af0035902a79d2acc6c1e34eb
-RUN apt-get update && apt-get install -y wget unzip && \
+# git is needed for VCS-backed workspaces; Terraform runs apply/destroy and AI-agent commands.
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && \
+    apt-get install -y wget unzip && \
     wget -q https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip && \
     echo "${TERRAFORM_SHA256}  terraform_${TERRAFORM_VERSION}_linux_amd64.zip" | sha256sum -c - && \
     unzip terraform_${TERRAFORM_VERSION}_linux_amd64.zip -d /usr/local/bin/ && \

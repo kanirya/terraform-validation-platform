@@ -69,6 +69,7 @@ try
     builder.Services.Configure<WebhookRetryConfig>(builder.Configuration.GetSection("Platform:Webhooks"));
     builder.Services.Configure<WorkerConfig>(builder.Configuration.GetSection("Platform:Workers"));
     builder.Services.Configure<ArtifactStorageConfig>(builder.Configuration.GetSection("Platform:ArtifactStorage"));
+    builder.Services.Configure<StaticAnalysisConfig>(builder.Configuration.GetSection("Platform:StaticAnalysis"));
     builder.Services.Configure<ObservabilityConfig>(builder.Configuration.GetSection("Platform:Observability"));
 
     // -----------------------------------------------------------------------
@@ -465,6 +466,9 @@ try
     builder.Services.AddScoped<TerraformValidation.Infrastructure.Auth.PermissionService>();
     builder.Services.AddScoped<WorkspacePermissionResolver>();
     builder.Services.AddScoped<AuthAuditLogger>();
+    // Workspace/run access decisions (tenant isolation) and the apply/destroy service that enforces plan-only mode.
+    builder.Services.AddScoped<WorkspaceAccessService>();
+    builder.Services.AddScoped<TerraformValidation.Infrastructure.Execution.TerraformApplyService>();
 
     // -----------------------------------------------------------------------
     // Rate limiting for auth endpoints
@@ -483,9 +487,39 @@ try
             opt.QueueLimit = 2;
             opt.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
         });
+        // General API limit per user (or per client IP when anonymous), Requirement 26. Applied in
+        // cloud mode only: the local single-user UI polls several endpoints and must not be throttled.
+        if (deploymentMode.Equals("cloud", StringComparison.OrdinalIgnoreCase))
+        {
+            var rl = builder.Configuration.GetSection("Platform:RateLimiting").Get<RateLimitingConfig>() ?? new RateLimitingConfig();
+            options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(http =>
+            {
+                var path = http.Request.Path.Value ?? "";
+                if (path.StartsWith("/health", StringComparison.OrdinalIgnoreCase) ||
+                    path.StartsWith("/metrics", StringComparison.OrdinalIgnoreCase) ||
+                    path.StartsWith("/api/v1/events", StringComparison.OrdinalIgnoreCase) ||
+                    http.WebSockets.IsWebSocketRequest)
+                    return RateLimitPartition.GetNoLimiter("unlimited");
+
+                var userId = http.User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? http.User.FindFirst("sub")?.Value;
+                var (key, limit, window) = userId is not null
+                    ? ($"user:{userId}", rl.PerUser.MaxRequests, rl.PerUser.WindowMs)
+                    : ($"ip:{http.Connection.RemoteIpAddress}", rl.PerIp.MaxRequests, rl.PerIp.WindowMs);
+                return RateLimitPartition.GetFixedWindowLimiter(key, _ => new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = Math.Max(1, limit),
+                    Window = TimeSpan.FromMilliseconds(Math.Max(1000, window)),
+                    QueueLimit = 0,
+                });
+            });
+        }
         options.OnRejected = async (context, ct) =>
         {
             context.HttpContext.Response.StatusCode = 429;
+            Log.Warning("Rate limit exceeded for {Path} by {User} from {Ip}",
+                context.HttpContext.Request.Path.Value,
+                context.HttpContext.User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? "anonymous",
+                context.HttpContext.Connection.RemoteIpAddress?.ToString());
             await context.HttpContext.Response.WriteAsync("Rate limit exceeded", ct);
         };
     });
@@ -509,6 +543,8 @@ try
     builder.Services.AddHostedService<TerraformValidation.Workers.SessionCleanupWorker>();
     builder.Services.AddHostedService<TerraformValidation.Workers.WebhookDeliveryWorker>();
     builder.Services.AddHostedService<TerraformValidation.Workers.ContainerReaperWorker>();
+    // Marks interrupted runs/applies as failed, releases stale locks, and links old runs to workspaces.
+    builder.Services.AddHostedService<RunRecoveryService>();
 
     // -----------------------------------------------------------------------
     // Controllers, OpenAPI, CORS
@@ -570,9 +606,10 @@ try
     // Guard against double-registration so sibling bridge wiring composes cleanly.
     app.UseWebSockets();
     app.UseRouting();
-    app.UseRateLimiter();
     app.UseAuthentication();
     app.UseMiddleware<SessionCookieAuthMiddleware>(); // httpOnly cookie session auth (after JWT, provides fallback)
+    // After authentication so the global limiter can partition by user rather than by IP.
+    app.UseRateLimiter();
     app.UseMiddleware<DeploymentModeMiddleware>();
     app.UseMiddleware<OrgScopeMiddleware>();
     // Establish IOrgContextAccessor.CurrentOrg from the authenticated JWT org claim before any
@@ -594,6 +631,22 @@ try
     // enabled (Requirements 2.1, 2.5). Replaces the prior unconditional prometheus-net mapping so
     // the endpoint is exposed on the OpenTelemetry pipeline and can be disabled by configuration.
     app.MapPlatformObservability(observabilityOptions);
+
+    // Cloud mode: apply EF Core migrations at startup (schema, row-level-security policies, indexes).
+    // Without this a fresh production database had no tables at all. Set
+    // Platform:ApplyMigrationsOnStartup=false to run migrations from a separate deployment step instead.
+    if (deploymentMode.Equals("cloud", StringComparison.OrdinalIgnoreCase) &&
+        builder.Configuration.GetValue("Platform:ApplyMigrationsOnStartup", true))
+    {
+        using var migrationScope = app.Services.CreateScope();
+        var migrationDb = migrationScope.ServiceProvider.GetRequiredService<TerraformValidation.Infrastructure.Persistence.PlatformDbContext>();
+        var pending = migrationDb.Database.GetPendingMigrations().ToList();
+        if (pending.Count > 0)
+        {
+            Log.Information("Applying {Count} database migration(s): {Migrations}", pending.Count, string.Join(", ", pending));
+            migrationDb.Database.Migrate();
+        }
+    }
 
     // In local mode, auto-create a default org if none exists
     if ((builder.Configuration["Platform:DeploymentMode"] ?? "local").Equals("local", StringComparison.OrdinalIgnoreCase))
@@ -619,7 +672,7 @@ try
 
     app.Run();
 }
-catch (Exception ex)
+catch (Exception ex) when (ex is not Microsoft.Extensions.Hosting.HostAbortedException)
 {
     Log.Fatal(ex, "Application terminated unexpectedly");
 }

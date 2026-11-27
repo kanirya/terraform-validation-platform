@@ -102,6 +102,8 @@ class FakeWebSocket {
   }
 }
 
+vi.setConfig({ testTimeout: 20_000 });
+
 beforeEach(() => {
   vi.resetModules(); // clear the module-level prepareLspEnvironment memo between tests
   vi.clearAllMocks(); // reset call history on the persistent module mocks (e.g. initServices)
@@ -122,9 +124,11 @@ async function startAndGetSocket(
   opts: Parameters<Awaited<ReturnType<typeof load>>['startTerraformLanguageClient']>[0],
 ) {
   const p = mod.startTerraformLanguageClient(opts);
+  // The first dynamic import of the language client is slow on a busy machine; the default 1s wait
+  // made these tests fail intermittently when run alongside other builds.
   await vi.waitFor(() => {
     if (sockets.length === 0) throw new Error('socket not created yet');
-  });
+  }, { timeout: 10_000, interval: 20 });
   return { p, socket: sockets[0] };
 }
 

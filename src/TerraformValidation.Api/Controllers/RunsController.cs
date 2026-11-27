@@ -1,16 +1,28 @@
-// Permission enforcement: handled by DeploymentModeMiddleware (local mode sets admin identity)
-// and OrgScopeMiddleware (org context). In cloud mode, use ControllerPermissionExtensions for checks.
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using TerraformValidation.Application.Configuration;
 using TerraformValidation.Application.DTOs;
 using TerraformValidation.Application.Interfaces;
+using TerraformValidation.Domain.Entities;
+using TerraformValidation.Domain.Interfaces;
 using TerraformValidation.Domain.Models;
+using TerraformValidation.Domain.ValueObjects;
+using TerraformValidation.Infrastructure.Analysis;
 using TerraformValidation.Infrastructure.Auth;
+using TerraformValidation.Infrastructure.Execution;
+using TerraformValidation.Infrastructure.Persistence;
+using TerraformValidation.Infrastructure.Services;
 
 namespace TerraformValidation.Api.Controllers;
 
+/// <summary>
+/// Runs: create, list, inspect, report, apply, destroy.
+/// Every run-specific action checks access to the run's workspace (tenant isolation in cloud mode);
+/// apply and destroy go through <see cref="TerraformApplyService"/>, which enforces plan-only mode.
+/// </summary>
 [ApiController]
 [Route("api/v1/runs")]
 public class RunsController : ControllerBase
@@ -18,36 +30,136 @@ public class RunsController : ControllerBase
     private readonly IPipelineOrchestrator _orchestrator;
     private readonly ISearchService _searchService;
     private readonly IArtifactStore _artifactStore;
-    private readonly IReportGenerator _reportGenerator;
     private readonly IPolicyEvaluationRepository _policyEvalRepo;
+    private readonly WorkspaceAccessService _access;
+    private readonly IRunRepository _runRepository;
+    private readonly IReportRepository _reportRepository;
+    private readonly IOrgContextAccessor _orgContext;
+    private readonly PlatformDbContext _db;
 
     public RunsController(
         IPipelineOrchestrator orchestrator,
         ISearchService searchService,
         IArtifactStore artifactStore,
-        IReportGenerator reportGenerator,
-        IPolicyEvaluationRepository policyEvalRepo)
+        IPolicyEvaluationRepository policyEvalRepo,
+        WorkspaceAccessService access,
+        IRunRepository runRepository,
+        IReportRepository reportRepository,
+        IOrgContextAccessor orgContext,
+        PlatformDbContext db)
     {
         _orchestrator = orchestrator;
         _searchService = searchService;
         _artifactStore = artifactStore;
-        _reportGenerator = reportGenerator;
         _policyEvalRepo = policyEvalRepo;
+        _access = access;
+        _runRepository = runRepository;
+        _reportRepository = reportRepository;
+        _orgContext = orgContext;
+        _db = db;
+    }
+
+    private string CurrentUserId =>
+        User.FindFirst(ClaimTypes.Email)?.Value
+        ?? WorkspaceAccessService.GetUserId(User)?.ToString()
+        ?? "anonymous";
+
+    private static ObjectResult Error(int status, string code, string message) =>
+        new(new { error = new { code, message } }) { StatusCode = status };
+
+    private IActionResult RunNotFound(Guid runId) =>
+        NotFound(new { error = new { code = "NOT_FOUND", message = $"Run '{runId}' not found" } });
+
+    /// <summary>Loads a run the caller may access; returns null (and a 404 result) otherwise.</summary>
+    private async Task<(Run? Run, IActionResult? Denied)> LoadRunAsync(Guid runId, string permission, CancellationToken ct)
+    {
+        var run = await _runRepository.FindByIdAsync(runId, ct);
+        if (run is null) return (null, RunNotFound(runId));
+        // A run in another tenant is reported as not found rather than forbidden, so ids cannot be probed.
+        if (!await _access.CanAccessRunAsync(User, run, "read", ct)) return (null, RunNotFound(runId));
+        if (permission != "read" && !await _access.CanAccessRunAsync(User, run, permission, ct))
+            return (null, Error(403, "FORBIDDEN", $"You do not have '{permission}' permission on this run's workspace"));
+        return (run, null);
+    }
+
+    /// <summary>Removes secrets from data stored before masking and scrubbing existed.</summary>
+    private void SanitizeForResponse(Run run)
+    {
+        // Work on a detached copy so the response-only changes can never be saved.
+        _db.Entry(run).State = EntityState.Detached;
+        run.PlanJson = PlanSensitiveValueMasker.Mask(run.PlanJson);
+        if (run.ApplyOutput is not null) run.ApplyOutput = SanitizeHelper.Sanitize(run.ApplyOutput);
+        if (run.ApplyError is not null) run.ApplyError = SanitizeHelper.Sanitize(run.ApplyError);
+        if (run.ExecutionLogs is not null)
+            run.ExecutionLogs = run.ExecutionLogs.Select(l => l with { Message = SanitizeHelper.Sanitize(l.Message) }).ToList();
     }
 
     [HttpPost]
     [Authorize(Policy = "OperatorOrAdmin")]
     public async Task<IActionResult> CreateRun([FromBody] RunRequest request, CancellationToken ct)
     {
-        var runId = await _orchestrator.StartRunAsync(request, ct);
+        var sourceDir = request.SourceRef?.Repository;
+        WorkspaceEntity? workspace = null;
+
+        if (request.WorkspaceId is { } wsId)
+        {
+            workspace = await _db.Workspaces.AsNoTracking().FirstOrDefaultAsync(w => w.Id == wsId, ct);
+            if (workspace is null || !await _access.CanAccessWorkspaceAsync(User, wsId, "read", ct))
+                return Error(404, "NOT_FOUND", $"Workspace '{wsId}' not found");
+            if (!await _access.CanAccessWorkspaceAsync(User, wsId, "plan", ct))
+                return Error(403, "FORBIDDEN", "You do not have 'plan' permission on this workspace");
+            if (!string.IsNullOrWhiteSpace(sourceDir) &&
+                !string.Equals(Path.GetFullPath(sourceDir), Path.GetFullPath(workspace.TerraformDirectoryPath), StringComparison.OrdinalIgnoreCase))
+                return Error(400, "INVALID_SOURCE", "The source directory must be the workspace's Terraform directory");
+            sourceDir = workspace.TerraformDirectoryPath;
+        }
+        else if (!_access.IsLocalMode)
+        {
+            return Error(400, "WORKSPACE_REQUIRED", "workspaceId is required");
+        }
+        else
+        {
+            // Local mode without a workspace: only directories inside the configured roots, or a registered workspace.
+            if (string.IsNullOrWhiteSpace(sourceDir))
+                return Error(400, "INVALID_SOURCE", "sourceRef.repository (a Terraform directory) is required");
+            var full = Path.GetFullPath(sourceDir);
+            var roots = HttpContext.RequestServices.GetRequiredService<IOptions<WorkspaceConfig>>().Value.AllowedRoots;
+            var inRoots = roots.Any(r => IsWithin(full, r));
+            var isWorkspace = await _db.Workspaces.AnyAsync(w => w.TerraformDirectoryPath == sourceDir, ct);
+            if (!inRoots && !isWorkspace)
+                return Error(400, "INVALID_SOURCE", "The directory is outside Platform:Workspace:AllowedRoots");
+        }
+
+        var normalized = request with
+        {
+            InitiatedBy = CurrentUserId,
+            SourceRef = new SourceReference(sourceDir!, request.SourceRef?.CommitSha ?? "local"),
+        };
+        var runId = await _orchestrator.StartRunAsync(normalized, ct);
         return CreatedAtAction(nameof(GetRun), new { runId }, new { runId });
+    }
+
+    private static bool IsWithin(string path, string root)
+    {
+        if (string.IsNullOrWhiteSpace(root)) return false;
+        var r = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        return path.Equals(r, StringComparison.OrdinalIgnoreCase) ||
+               path.StartsWith(r + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
     }
 
     [HttpGet]
     [Authorize(Policy = "ViewerOrAbove")]
     public async Task<IActionResult> ListRuns([FromQuery] RunFilters filters, CancellationToken ct)
     {
-        var runs = await _orchestrator.ListRunsAsync(filters, ct);
+        var readable = await _access.ReadableWorkspaceIdsAsync(User, _orgContext.CurrentOrg, ct);
+        var runs = await _runRepository.ListAsync(filters, readable, ct);
+        // Lists carry summaries only; plan JSON, logs and apply output are on the run detail.
+        foreach (var run in runs)
+        {
+            run.PlanJson = null;
+            run.ExecutionLogs = null;
+            run.ApplyOutput = null;
+        }
         return Ok(runs);
     }
 
@@ -55,7 +167,9 @@ public class RunsController : ControllerBase
     [Authorize(Policy = "ViewerOrAbove")]
     public async Task<IActionResult> GetRun(Guid runId, CancellationToken ct)
     {
-        var run = await _orchestrator.GetRunAsync(runId, ct);
+        var (run, denied) = await LoadRunAsync(runId, "read", ct);
+        if (denied is not null) return denied;
+        SanitizeForResponse(run!);
         return Ok(run);
     }
 
@@ -63,24 +177,44 @@ public class RunsController : ControllerBase
     [Authorize(Policy = "ViewerOrAbove")]
     public async Task<IActionResult> GetRunReport(Guid runId, CancellationToken ct)
     {
-        var run = await _orchestrator.GetRunAsync(runId, ct);
+        var (run, denied) = await LoadRunAsync(runId, "read", ct);
+        if (denied is not null) return denied;
+        SanitizeForResponse(run!);
 
-        // If we have plan JSON, parse it and generate a fresh report
+        var stored = await _reportRepository.GetByRunIdAsync(runId, ct);
+        var policyEvaluation = await GetPolicyEvaluationForReport(run!.Id, ct);
+        var logs = (run.ExecutionLogs ?? stored?.ExecutionLogs ?? new List<ExecutionLogEntry>())
+            .Select(l => new { timestamp = l.Timestamp, stage = l.Stage, message = l.Message, level = l.Level });
+
+        // Resource changes (with masked before/after values for the diff view) come from the plan.
+        object? planSummary = stored?.PlanSummary;
+        var riskClassifications = new List<object>();
+        var highRisk = stored?.RiskClassifications?.Count(r => r.RiskLevel == RiskLevel.High) ?? 0;
+        object? costData = null;
+        string? planError = null;
         if (run.PlanJson is not null)
         {
             try
             {
                 using var planDoc = System.Text.Json.JsonDocument.Parse(run.PlanJson);
-                var planAnalyzer = HttpContext.RequestServices.GetRequiredService<TerraformValidation.Application.Interfaces.IPlanAnalyzer>();
-                var costEstimator = HttpContext.RequestServices.GetRequiredService<TerraformValidation.Application.Interfaces.ICostEstimator>() as TerraformValidation.Infrastructure.Analysis.CostEstimator;
+                var planAnalyzer = HttpContext.RequestServices.GetRequiredService<IPlanAnalyzer>();
                 var planAnalysis = planAnalyzer.Analyze(planDoc);
-
-                // Generate cost estimation from plan JSON
-                object? costData = null;
-                if (costEstimator is not null)
+                planSummary = planAnalysis.Summary;
+                highRisk = planAnalysis.ResourceChanges.Count(rc => rc.RiskLevel == RiskLevel.High);
+                riskClassifications.AddRange(planAnalysis.ResourceChanges.Select(rc => new
                 {
-                    using var costDoc = System.Text.Json.JsonDocument.Parse(run.PlanJson);
-                    var cost = costEstimator.EstimateFromPlanJson(costDoc);
+                    address = rc.Address,
+                    resourceType = rc.ResourceType,
+                    changeType = rc.ChangeType,
+                    riskLevel = rc.RiskLevel.ToString(),
+                    before = rc.Before,
+                    after = rc.After,
+                    riskReasons = rc.RiskReasons
+                }));
+
+                if (HttpContext.RequestServices.GetRequiredService<ICostEstimator>() is CostEstimator costEstimator)
+                {
+                    var cost = costEstimator.EstimateFromPlanJson(planDoc);
                     if (cost.TotalMonthlyCost > 0 || cost.Resources.Count > 0)
                     {
                         costData = new
@@ -93,81 +227,49 @@ public class RunsController : ControllerBase
                         };
                     }
                 }
-
-                var report = new
-                {
-                    id = Guid.NewGuid(),
-                    runId = run.Id,
-                    planSummary = planAnalysis.Summary,
-                    riskClassifications = planAnalysis.ResourceChanges.Select(rc => new
-                    {
-                        address = rc.Address,
-                        resourceType = rc.ResourceType,
-                        changeType = rc.ChangeType,
-                        riskLevel = rc.RiskLevel.ToString(),
-                        before = rc.Before,
-                        after = rc.After,
-                        riskReasons = rc.RiskReasons
-                    }),
-                    policyViolations = new List<object>(),
-                    policyEvaluation = await GetPolicyEvaluationForReport(run.Id, ct),
-                    costEstimation = costData,
-                    staticAnalysis = new { tflint = new { errors = new List<object>(), warnings = new List<object>() }, checkov = new { passed = new List<object>(), failed = new List<object>() }, hasCriticalFindings = false, clean = true },
-                    executionLogs = (run.ExecutionLogs ?? new List<TerraformValidation.Domain.Models.ExecutionLogEntry>()).Select(l => new
-                    {
-                        timestamp = l.Timestamp,
-                        stage = l.Stage,
-                        message = l.Message,
-                        level = l.Level
-                    }),
-                    createdAt = run.CompletedAt ?? run.UpdatedAt
-                };
-
-                return Ok(report);
             }
             catch (Exception ex)
             {
-                // Fall back to basic report with just logs
-                return Ok(new
-                {
-                    id = Guid.NewGuid(),
-                    runId = run.Id,
-                    planSummary = (object?)null,
-                    riskClassifications = new List<object>(),
-                    policyViolations = new List<object>(),
-                    costEstimation = (object?)null,
-                    staticAnalysis = new { tflint = new { errors = new List<object>(), warnings = new List<object>() }, checkov = new { passed = new List<object>(), failed = new List<object>() }, hasCriticalFindings = false, clean = true },
-                    executionLogs = (run.ExecutionLogs ?? new List<TerraformValidation.Domain.Models.ExecutionLogEntry>()).Select(l => new
-                    {
-                        timestamp = l.Timestamp,
-                        stage = l.Stage,
-                        message = l.Message,
-                        level = l.Level
-                    }),
-                    markdownContent = $"Plan analysis failed: {ex.Message}",
-                    createdAt = run.CompletedAt ?? run.UpdatedAt
-                });
+                planError = $"Plan analysis failed: {ex.Message}";
             }
         }
 
-        // No plan JSON — return basic report with execution logs
+        // Static analysis and policy violations are the stored results of the run, not placeholders.
+        var sa = stored?.StaticAnalysis;
+        var staticAnalysis = new
+        {
+            tflint = new { errors = sa?.TflintErrors ?? new(), warnings = sa?.TflintWarnings ?? new() },
+            checkov = new { passed = sa?.CheckovPassed ?? new(), failed = sa?.CheckovFailed ?? new() },
+            hasCriticalFindings = sa?.HasCriticalFindings ?? false,
+            clean = sa?.Clean ?? false,
+            notices = sa?.Notices ?? (sa is null ? new List<string> { "No static analysis result is stored for this run." } : new List<string>()),
+        };
+        var policyViolations = (stored?.PolicyViolations ?? new List<PolicyViolationData>())
+            .Select(v => new { ruleName = v.RuleName, resource = v.Resource, description = v.Description, severity = v.Severity })
+            .ToList();
+
+        // CI gate (Requirement 12.4): fails on an unsuccessful run, blocking policy results or high-risk changes.
+        var failOnHighRisk = HttpContext.RequestServices.GetRequiredService<IOptions<ExecutionConfig>>().Value.FailCiGateOnHighRisk;
+        var blockingViolations = (stored?.PolicyViolations ?? new()).Count(v => !v.Severity.Equals("advisory", StringComparison.OrdinalIgnoreCase));
+        var gateReasons = new List<string>();
+        if (run.Status != RunStatus.Success) gateReasons.Add($"Run status is {run.Status}");
+        if (blockingViolations > 0) gateReasons.Add($"{blockingViolations} blocking policy violation(s)");
+        if (failOnHighRisk && highRisk > 0) gateReasons.Add($"{highRisk} high-risk change(s)");
+
         return Ok(new
         {
-            id = Guid.NewGuid(),
+            id = stored?.Id ?? Guid.NewGuid(),
             runId = run.Id,
-            planSummary = (object?)null,
-            riskClassifications = new List<object>(),
-            policyViolations = new List<object>(),
-            costEstimation = (object?)null,
-            staticAnalysis = new { tflint = new { errors = new List<object>(), warnings = new List<object>() }, checkov = new { passed = new List<object>(), failed = new List<object>() }, hasCriticalFindings = false, clean = true },
-            executionLogs = (run.ExecutionLogs ?? new List<TerraformValidation.Domain.Models.ExecutionLogEntry>()).Select(l => new
-            {
-                timestamp = l.Timestamp,
-                stage = l.Stage,
-                message = l.Message,
-                level = l.Level
-            }),
-            createdAt = run.CompletedAt ?? run.UpdatedAt
+            planSummary,
+            riskClassifications,
+            policyViolations,
+            policyEvaluation,
+            costEstimation = costData,
+            staticAnalysis,
+            ciGate = new { passed = gateReasons.Count == 0, reasons = gateReasons },
+            executionLogs = logs,
+            markdownContent = planError ?? stored?.MarkdownContent,
+            createdAt = stored?.CreatedAt ?? run.CompletedAt ?? run.UpdatedAt
         });
     }
 
@@ -175,18 +277,13 @@ public class RunsController : ControllerBase
     [Authorize(Policy = "OperatorOrAdmin")]
     public async Task<IActionResult> GetRunArtifact(Guid runId, CancellationToken ct)
     {
-        var run = await _orchestrator.GetRunAsync(runId, ct);
-        if (run.PlanArtifact is null)
+        var (run, denied) = await LoadRunAsync(runId, "read", ct);
+        if (denied is not null) return denied;
+        if (run!.PlanArtifact is null)
             return NotFound(new { error = new { code = "NOT_FOUND", message = "No artifact for this run" } });
 
         var reference = new ArtifactReference(
-            run.Id,
-            "plan",
-            run.PlanArtifact.StorageBackend,
-            run.PlanArtifact.S3Key,
-            run.PlanArtifact.S3Bucket,
-            run.PlanArtifact.SizeBytes);
-
+            run.Id, "plan", run.PlanArtifact.StorageBackend, run.PlanArtifact.S3Key, run.PlanArtifact.S3Bucket, run.PlanArtifact.SizeBytes);
         var signedUrl = await _artifactStore.GenerateSignedUrlAsync(reference, 3600, ct);
         return Ok(new { signedUrl });
     }
@@ -195,350 +292,53 @@ public class RunsController : ControllerBase
     [Authorize(Policy = "OperatorOrAdmin")]
     public async Task<IActionResult> CancelRun(Guid runId, CancellationToken ct)
     {
+        var (_, denied) = await LoadRunAsync(runId, "plan", ct);
+        if (denied is not null) return denied;
         await _orchestrator.CancelRunAsync(runId, ct);
         return NoContent();
     }
 
-    /// <summary>Apply a successful plan — runs terraform apply tfplan</summary>
+    /// <summary>
+    /// Applies the plan saved by this run. Plan-only runs are refused unless
+    /// <c>Platform:FeatureFlags:AllowRealAwsApply</c> is enabled.
+    /// </summary>
     [HttpPost("{runId:guid}/apply")]
     [Authorize(Policy = "OperatorOrAdmin")]
-    [TypeFilter(typeof(WorkspacePermissionAttribute), Arguments = new object[] { "apply" })]
     public async Task<IActionResult> ApplyRun(Guid runId, CancellationToken ct)
     {
-        var run = await _orchestrator.GetRunAsync(runId, ct);
-        if (run.Status != Domain.ValueObjects.RunStatus.Success)
-            return BadRequest(new { error = "Can only apply a successful plan" });
-        if (run.ApplyStatus == "running")
-            return BadRequest(new { error = "Apply already in progress" });
-        if (run.ApplyStatus == "success")
-            return BadRequest(new { error = "Already applied" });
+        var (_, denied) = await LoadRunAsync(runId, "apply", ct);
+        if (denied is not null) return denied;
 
-        var sourceDir = run.SourceRef?.Repository;
-        if (string.IsNullOrEmpty(sourceDir))
-            return BadRequest(new { error = "No source directory for this run" });
-
-        // Use the workspace-isolated directory if it exists (plan was run there)
-        var db = HttpContext.RequestServices.GetRequiredService<TerraformValidation.Infrastructure.Persistence.PlatformDbContext>();
-        var workspace = await db.Workspaces.FirstOrDefaultAsync(w => w.TerraformDirectoryPath == sourceDir, ct);
-
-        // Also try matching by workspace ID in the path
-        if (workspace is null)
-        {
-            var allWs = await db.Workspaces.ToListAsync(ct);
-            workspace = allWs.FirstOrDefault(w => sourceDir.Contains(w.Id.ToString(), StringComparison.OrdinalIgnoreCase));
-        }
-
-        // Determine the actual working directory — use isolated dir if it exists
-        var actualSourceDir = sourceDir;
-        if (workspace is not null)
-        {
-            var isolatedDir = Path.Combine(Path.GetTempPath(), "tf-platform-workspaces", workspace.Id.ToString());
-            if (Directory.Exists(isolatedDir) && System.IO.File.Exists(Path.Combine(isolatedDir, "tfplan")))
-            {
-                actualSourceDir = isolatedDir;
-            }
-        }
-        if (workspace is not null)
-        {
-            var lockingEnabled = HttpContext.RequestServices.GetRequiredService<IOptions<TerraformValidation.Application.Configuration.FeatureFlagsConfig>>().Value.EnableWorkspaceLocking;
-
-            // Wire the environment service into lock acquisition: development workspaces enforce a
-            // shorter (10 min) lock timeout, and any lock older than the tier timeout is auto-released
-            // before a new apply so stale dev locks never block work (Requirements 7.1, 7.2).
-            if (lockingEnabled && workspace.IsLocked)
-            {
-                var environmentService = HttpContext.RequestServices.GetRequiredService<IEnvironmentService>();
-                var lockTimeout = await environmentService.GetLockTimeoutAsync(workspace.EnvironmentTier, ct);
-                if (workspace.LockedAt is { } lockedAt && DateTime.UtcNow - lockedAt.ToUniversalTime() >= lockTimeout)
-                {
-                    await environmentService.ReleaseExpiredDevelopmentLocksAsync(ct);
-                    await db.Entry(workspace).ReloadAsync(ct);
-                }
-            }
-
-            if (lockingEnabled && workspace.IsLocked)
-                return BadRequest(new { error = $"Workspace is locked by run {workspace.LockedBy}" });
-            if (lockingEnabled) { workspace.IsLocked = true; workspace.LockedBy = runId.ToString(); workspace.LockedAt = DateTime.UtcNow; }
-        }
-        run.ApplyStatus = "running";
-        run.ApplyStartedAt = DateTime.UtcNow;
-        db.Runs.Update(run);
-        await db.SaveChangesAsync(ct);
-
-        // Run terraform apply in background
-        var scopeFactory = HttpContext.RequestServices.GetRequiredService<IServiceScopeFactory>();
-        var capturedSourceDir = actualSourceDir;
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                using var scope = scopeFactory.CreateScope();
-                var dbScoped = scope.ServiceProvider.GetRequiredService<TerraformValidation.Infrastructure.Persistence.PlatformDbContext>();
-                var runEntity = await dbScoped.Runs.FindAsync(new object[] { runId });
-                if (runEntity is null) return;
-
-                // Build env vars from workspace variables
-                var envVars = new Dictionary<string, string> { ["TF_IN_AUTOMATION"] = "true" };
-
-                // Find workspace by run's source ref or by source dir
-                Domain.Entities.WorkspaceEntity? workspace = null;
-
-                // Try matching by source dir first
-                workspace = await dbScoped.Workspaces.FirstOrDefaultAsync(w =>
-                    w.TerraformDirectoryPath == capturedSourceDir);
-
-                // If not found, try matching by workspace ID from the run's source ref
-                if (workspace is null && runEntity.SourceRef?.Repository is not null)
-                {
-                    workspace = await dbScoped.Workspaces.FirstOrDefaultAsync(w =>
-                        w.TerraformDirectoryPath == runEntity.SourceRef.Repository);
-                }
-
-                // If still not found, try all workspaces that have variables and match loosely
-                if (workspace is null)
-                {
-                    var allWs = await dbScoped.Workspaces.ToListAsync();
-                    workspace = allWs.FirstOrDefault(w =>
-                        capturedSourceDir.Contains(w.Id.ToString(), StringComparison.OrdinalIgnoreCase));
-                }
-
-                if (workspace is not null)
-                {
-                    var variables = await dbScoped.WorkspaceVariables
-                        .Where(v => v.WorkspaceId == workspace.Id).ToListAsync();
-                    foreach (var v in variables)
-                    {
-                        if (v.Category == "environment") envVars[v.Key] = v.Value;
-                        else if (v.Category == "terraform") envVars[$"TF_VAR_{v.Key}"] = v.Value;
-                    }
-                    // Auto-map
-                    if (envVars.TryGetValue("AWS_ACCESS_KEY_ID", out var ak)) { if (!envVars.ContainsKey("TF_VAR_access_key")) envVars["TF_VAR_access_key"] = ak; }
-                    if (envVars.TryGetValue("AWS_SECRET_ACCESS_KEY", out var sk)) { if (!envVars.ContainsKey("TF_VAR_secret_key")) envVars["TF_VAR_secret_key"] = sk; }
-                    if (envVars.TryGetValue("AWS_DEFAULT_REGION", out var rg)) { if (!envVars.ContainsKey("TF_VAR_account_region")) envVars["TF_VAR_account_region"] = rg; if (!envVars.ContainsKey("TF_VAR_region")) envVars["TF_VAR_region"] = rg; }
-                }
-
-                // Handle cloud block
-                string? cloudFile = null, cloudOriginal = null;
-                foreach (var tf in Directory.GetFiles(capturedSourceDir, "*.tf"))
-                {
-                    var content = System.IO.File.ReadAllText(tf);
-                    if (content.Contains("cloud {"))
-                    {
-                        cloudFile = tf; cloudOriginal = content;
-                        var idx = content.IndexOf("cloud {"); var ls = content.LastIndexOf('\n', idx); if (ls < 0) ls = 0; else ls++;
-                        var bc = 0; var ei = idx;
-                        for (var i = idx; i < content.Length; i++) { if (content[i] == '{') bc++; else if (content[i] == '}') { bc--; if (bc == 0) { ei = i + 1; break; } } }
-                        if (ei < content.Length && content[ei] == '\r') ei++; if (ei < content.Length && content[ei] == '\n') ei++;
-                        System.IO.File.WriteAllText(tf, content[..ls] + content[ei..]);
-                        break;
-                    }
-                }
-
-                try
-                {
-                    // Check if tfplan file exists
-                    var planFile = Path.Combine(capturedSourceDir, "tfplan");
-                    if (!System.IO.File.Exists(planFile))
-                    {
-                        runEntity.ApplyStatus = "failed";
-                        runEntity.ApplyError = "Plan file (tfplan) not found. The plan may have expired.";
-                        runEntity.ApplyCompletedAt = DateTime.UtcNow;
-                        dbScoped.Runs.Update(runEntity);
-                        await dbScoped.SaveChangesAsync();
-                        return;
-                    }
-
-                    // Run terraform apply
-                    using var process = new System.Diagnostics.Process();
-                    process.StartInfo = new System.Diagnostics.ProcessStartInfo
-                    {
-                        FileName = "terraform",
-                        Arguments = "apply -no-color -input=false tfplan",
-                        WorkingDirectory = capturedSourceDir,
-                        RedirectStandardOutput = true,
-                        RedirectStandardError = true,
-                        UseShellExecute = false,
-                        CreateNoWindow = true,
-                    };
-                    foreach (var (key, value) in envVars)
-                        process.StartInfo.EnvironmentVariables[key] = value;
-
-                    // Set up clean AWS config to prevent profile conflicts (same as plan)
-                    var emptyConfigDir = Path.Combine(Path.GetTempPath(), "tf-platform-empty-aws");
-                    Directory.CreateDirectory(emptyConfigDir);
-                    var region = envVars.GetValueOrDefault("AWS_DEFAULT_REGION", "us-east-1");
-                    System.IO.File.WriteAllText(Path.Combine(emptyConfigDir, "config"), $"[default]\nregion = {region}\n");
-                    if (envVars.TryGetValue("AWS_ACCESS_KEY_ID", out var applyAk) && envVars.TryGetValue("AWS_SECRET_ACCESS_KEY", out var applySk))
-                    {
-                        var creds = $"[default]\naws_access_key_id = {applyAk}\naws_secret_access_key = {applySk}\n";
-                        System.IO.File.WriteAllText(Path.Combine(emptyConfigDir, "credentials"), creds);
-                    }
-                    process.StartInfo.EnvironmentVariables["AWS_CONFIG_FILE"] = Path.Combine(emptyConfigDir, "config");
-                    process.StartInfo.EnvironmentVariables["AWS_SHARED_CREDENTIALS_FILE"] = Path.Combine(emptyConfigDir, "credentials");
-                    process.StartInfo.EnvironmentVariables.Remove("AWS_PROFILE");
-                    process.StartInfo.EnvironmentVariables.Remove("AWS_DEFAULT_PROFILE");
-
-                    process.Start();
-                    using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(10));
-                    
-                    // Read stdout and stderr concurrently to prevent deadlock
-                    var stdoutTask = process.StandardOutput.ReadToEndAsync(cts.Token);
-                    var stderrTask = process.StandardError.ReadToEndAsync(cts.Token);
-                    
-                    await Task.WhenAll(stdoutTask, stderrTask);
-                    await process.WaitForExitAsync(cts.Token);
-                    
-                    var stdout = stdoutTask.Result;
-                    var stderr = stderrTask.Result;
-
-                    runEntity.ApplyOutput = stdout + (stderr.Length > 0 ? "\n--- STDERR ---\n" + stderr : "");
-
-                    if (process.ExitCode == 0)
-                    {
-                        runEntity.ApplyStatus = "success";
-                    }
-                    else
-                    {
-                        runEntity.ApplyStatus = "failed";
-                        runEntity.ApplyError = stderr.Length > 0 ? stderr : stdout;
-                    }
-                }
-                finally
-                {
-                    if (cloudFile is not null && cloudOriginal is not null)
-                        System.IO.File.WriteAllText(cloudFile, cloudOriginal);
-                }
-
-                runEntity.ApplyCompletedAt = DateTime.UtcNow;
-
-                // Sync state file back to source directory after successful apply
-                if (runEntity.ApplyStatus == "success")
-                {
-                    try
-                    {
-                        var isolatedState = Path.Combine(capturedSourceDir, "terraform.tfstate");
-                        if (System.IO.File.Exists(isolatedState))
-                        {
-                            // Find the original source directory from the workspace
-                            var origWs = workspace ?? await dbScoped.Workspaces.FirstOrDefaultAsync(w =>
-                                capturedSourceDir.Contains(w.Id.ToString(), StringComparison.OrdinalIgnoreCase));
-                            if (origWs is not null && origWs.TerraformDirectoryPath != capturedSourceDir)
-                            {
-                                var destState = Path.Combine(origWs.TerraformDirectoryPath, "terraform.tfstate");
-                                System.IO.File.Copy(isolatedState, destState, overwrite: true);
-
-                                // Also copy backup if exists
-                                var isolatedBackup = Path.Combine(capturedSourceDir, "terraform.tfstate.backup");
-                                if (System.IO.File.Exists(isolatedBackup))
-                                {
-                                    var destBackup = Path.Combine(origWs.TerraformDirectoryPath, "terraform.tfstate.backup");
-                                    System.IO.File.Copy(isolatedBackup, destBackup, overwrite: true);
-                                }
-                            }
-                        }
-                    }
-                    catch { /* state sync is best-effort */ }
-                }
-
-                // Clean up the tfplan file after apply (it's consumed)
-                try
-                {
-                    var planFile = Path.Combine(capturedSourceDir, "tfplan");
-                    if (System.IO.File.Exists(planFile)) System.IO.File.Delete(planFile);
-                }
-                catch { }
-
-                // Unlock workspace
-                var ws = await dbScoped.Workspaces.FirstOrDefaultAsync(w => w.TerraformDirectoryPath == capturedSourceDir);
-                if (ws is null)
-                {
-                    // Try matching by workspace ID from the isolated directory path
-                    var allWs = await dbScoped.Workspaces.ToListAsync();
-                    ws = allWs.FirstOrDefault(w => capturedSourceDir.Contains(w.Id.ToString(), StringComparison.OrdinalIgnoreCase));
-                }
-                if (ws is null)
-                {
-                    // Try matching by locked_by = runId
-                    ws = await dbScoped.Workspaces.FirstOrDefaultAsync(w => w.LockedBy == runId.ToString());
-                }
-                if (ws is not null) { ws.IsLocked = false; ws.LockedBy = null; ws.LockedAt = null; ws.UpdatedAt = DateTime.UtcNow; }
-
-                dbScoped.Runs.Update(runEntity);
-                await dbScoped.SaveChangesAsync();
-
-                // Wire the run-completion flow into cross-feature integrations: surface promotion
-                // availability after a successful dev apply, emit notifications, and auto-release
-                // expired development workspace locks (Requirements 8.1, 8.8, 2.4).
-                await NotifyRunCompletedAsync(scope, runId, ws?.Id ?? runEntity.WorkspaceId, runEntity.ApplyStatus ?? "unknown");
-            }
-            catch (Exception ex)
-            {
-                try
-                {
-                    using var scope = scopeFactory.CreateScope();
-                    var dbScoped = scope.ServiceProvider.GetRequiredService<TerraformValidation.Infrastructure.Persistence.PlatformDbContext>();
-                    var runEntity = await dbScoped.Runs.FindAsync(new object[] { runId });
-                    if (runEntity is not null)
-                    {
-                        runEntity.ApplyStatus = "failed";
-                        runEntity.ApplyError = ex.Message;
-                        runEntity.ApplyCompletedAt = DateTime.UtcNow;
-                        dbScoped.Runs.Update(runEntity);
-                    }
-                    // Always unlock workspace on failure
-                    var ws = await dbScoped.Workspaces.FirstOrDefaultAsync(w => w.LockedBy == runId.ToString());
-                    if (ws is not null) { ws.IsLocked = false; ws.LockedBy = null; ws.LockedAt = null; ws.UpdatedAt = DateTime.UtcNow; }
-                    await dbScoped.SaveChangesAsync();
-
-                    await NotifyRunCompletedAsync(scope, runId, ws?.Id ?? runEntity?.WorkspaceId, "failed");
-                }
-                catch { }
-            }
-        });
-
-        return Ok(new { status = "running", message = "Apply started" });
+        var service = HttpContext.RequestServices.GetRequiredService<TerraformApplyService>();
+        var result = await service.StartApplyAsync(runId, CurrentUserId, ct);
+        return ToActionResult(result);
     }
 
-    /// <summary>
-    /// Invokes the cross-feature integration wiring for a completed run. Resolves the wiring
-    /// service from the supplied scope so it participates in the same scoped lifetime as the
-    /// background apply. Failures are swallowed so integration never breaks the apply result.
-    /// </summary>
-    private static async Task NotifyRunCompletedAsync(IServiceScope scope, Guid runId, Guid? workspaceId, string status)
+    private IActionResult ToActionResult(OperationStartResult result) => result.Status switch
     {
-        if (workspaceId is null) return;
-
-        try
-        {
-            var wiring = scope.ServiceProvider.GetRequiredService<IIntegrationWiringService>();
-            await wiring.OnRunCompletedAsync(runId.ToString(), workspaceId.Value.ToString(), status);
-        }
-        catch
-        {
-            // Integration wiring is best-effort and must never fail the apply operation.
-        }
-    }
+        OperationStartStatus.Started => Ok(new { status = "running", message = result.Message }),
+        OperationStartStatus.Blocked => Error(403, "APPLY_DISABLED", result.Message),
+        OperationStartStatus.NotFound => Error(404, "NOT_FOUND", result.Message),
+        OperationStartStatus.Conflict => Error(409, "CONFLICT", result.Message),
+        _ => Error(400, "INVALID_REQUEST", result.Message),
+    };
 
     /// <summary>
     /// Reports whether a run is eligible for promotion (Requirement 8.1): the run must have applied
-    /// successfully in a development-tier workspace. Surfaces a queryable flag the UI can consume to
-    /// enable the "Promote" action.
+    /// successfully in a development-tier workspace.
     /// </summary>
     [HttpGet("{runId:guid}/promotion-availability")]
     [Authorize(Policy = "ViewerOrAbove")]
     public async Task<IActionResult> GetPromotionAvailability(Guid runId, CancellationToken ct)
     {
-        var run = await _orchestrator.GetRunAsync(runId, ct);
-        var db = HttpContext.RequestServices.GetRequiredService<TerraformValidation.Infrastructure.Persistence.PlatformDbContext>();
+        var (run, denied) = await LoadRunAsync(runId, "read", ct);
+        if (denied is not null) return denied;
 
-        Domain.Entities.WorkspaceEntity? workspace = null;
-        if (run.WorkspaceId is { } wsId)
-            workspace = await db.Workspaces.FirstOrDefaultAsync(w => w.Id == wsId, ct);
-        if (workspace is null && run.SourceRef?.Repository is { } repo)
-            workspace = await db.Workspaces.FirstOrDefaultAsync(w => w.TerraformDirectoryPath == repo, ct);
+        var workspaceId = await _access.ResolveRunWorkspaceIdAsync(run!, ct);
+        var workspace = workspaceId is null ? null : await _db.Workspaces.AsNoTracking().FirstOrDefaultAsync(w => w.Id == workspaceId, ct);
 
-        var sourceTier = TerraformValidation.Domain.ValueObjects.EnvironmentTiers.Normalize(workspace?.EnvironmentTier);
-        var appliedSuccessfully = run.ApplyStatus == "success";
+        var sourceTier = EnvironmentTiers.Normalize(workspace?.EnvironmentTier);
+        var appliedSuccessfully = run!.ApplyStatus == "success";
         var isDevelopment = sourceTier == "development";
         var available = appliedSuccessfully && isDevelopment;
 
@@ -547,81 +347,50 @@ public class RunsController : ControllerBase
             : !appliedSuccessfully ? "Run has not been applied successfully"
             : "Promotion is only available from development workspaces";
 
-        return Ok(new
-        {
-            available,
-            sourceTier,
-            targetWorkspaceId = workspace?.PromotionTargetWorkspaceId,
-            reason
-        });
+        return Ok(new { available, sourceTier, targetWorkspaceId = workspace?.PromotionTargetWorkspaceId, reason });
     }
 
-    /// <summary>Preview what terraform destroy will remove</summary>
+    /// <summary>Preview what terraform destroy will remove (read from the workspace's state).</summary>
     [HttpPost("destroy-preview")]
     [Authorize(Policy = "OperatorOrAdmin")]
     public async Task<IActionResult> DestroyPreview([FromBody] DestroyRequest req, CancellationToken ct)
     {
-        var db = HttpContext.RequestServices.GetRequiredService<TerraformValidation.Infrastructure.Persistence.PlatformDbContext>();
-        var workspace = await db.Workspaces.FindAsync(new object[] { req.WorkspaceId }, ct);
-        if (workspace is null) return NotFound(new { error = "Workspace not found" });
+        var workspace = await _db.Workspaces.AsNoTracking().FirstOrDefaultAsync(w => w.Id == req.WorkspaceId, ct);
+        if (workspace is null || !await _access.CanAccessWorkspaceAsync(User, req.WorkspaceId, "read", ct))
+            return Error(404, "NOT_FOUND", "Workspace not found");
+        if (!Directory.Exists(workspace.TerraformDirectoryPath))
+            return Error(400, "DIR_NOT_FOUND", "Terraform directory not found");
 
-        var sourceDir = workspace.TerraformDirectoryPath;
-
-        // Use isolated dir if exists
-        var isolatedDir = Path.Combine(Path.GetTempPath(), "tf-platform-workspaces", workspace.Id.ToString());
-        if (Directory.Exists(isolatedDir)) sourceDir = isolatedDir;
-
-        if (!Directory.Exists(sourceDir)) return BadRequest(new { error = "Terraform directory not found" });
-
-        // Check if state file exists
-        var stateFile = Path.Combine(sourceDir, "terraform.tfstate");
+        // State is synced back to the workspace folder after every apply, so that is the source of truth.
+        var stateFile = Path.Combine(workspace.TerraformDirectoryPath, "terraform.tfstate");
         if (!System.IO.File.Exists(stateFile))
             return Ok(new { resources = Array.Empty<object>(), message = "No state file found — nothing to destroy." });
 
-        // Build env vars
-        var envVars = new Dictionary<string, string> { ["TF_IN_AUTOMATION"] = "true" };
-        var variables = await db.WorkspaceVariables.Where(v => v.WorkspaceId == req.WorkspaceId).ToListAsync(ct);
-        foreach (var v in variables)
-        {
-            if (v.Category == "environment") envVars[v.Key] = v.Value;
-            else if (v.Category == "terraform") envVars[$"TF_VAR_{v.Key}"] = v.Value;
-        }
-        if (envVars.TryGetValue("AWS_ACCESS_KEY_ID", out var ak) && !envVars.ContainsKey("TF_VAR_access_key")) envVars["TF_VAR_access_key"] = ak;
-        if (envVars.TryGetValue("AWS_SECRET_ACCESS_KEY", out var sk) && !envVars.ContainsKey("TF_VAR_secret_key")) envVars["TF_VAR_secret_key"] = sk;
-        if (envVars.TryGetValue("AWS_DEFAULT_REGION", out var rg)) { if (!envVars.ContainsKey("TF_VAR_region")) envVars["TF_VAR_region"] = rg; }
-
-        // Parse state to get resources
         try
         {
-            var stateJson = await System.IO.File.ReadAllTextAsync(stateFile, ct);
-            var state = System.Text.Json.JsonDocument.Parse(stateJson);
+            using var state = System.Text.Json.JsonDocument.Parse(await System.IO.File.ReadAllTextAsync(stateFile, ct));
             var resources = new List<object>();
-
             if (state.RootElement.TryGetProperty("resources", out var resArray))
             {
                 foreach (var res in resArray.EnumerateArray())
                 {
                     var mode = res.TryGetProperty("mode", out var m) ? m.GetString() : "managed";
                     if (mode != "managed") continue;
-
                     var type = res.TryGetProperty("type", out var t) ? t.GetString() : "unknown";
                     var name = res.TryGetProperty("name", out var n) ? n.GetString() : "unknown";
+                    var module = res.TryGetProperty("module", out var mod) ? mod.GetString() : null;
                     var provider = res.TryGetProperty("provider", out var p) ? p.GetString() : "";
-                    var instanceCount = 0;
-                    if (res.TryGetProperty("instances", out var instances))
-                        instanceCount = instances.GetArrayLength();
-
+                    var instanceCount = res.TryGetProperty("instances", out var instances) ? instances.GetArrayLength() : 0;
                     resources.Add(new
                     {
                         type,
                         name,
-                        address = $"{type}.{name}",
-                        provider = provider?.Split('/').LastOrDefault()?.Replace("\"", "") ?? "",
+                        address = module is null ? $"{type}.{name}" : $"{module}.{type}.{name}",
+                        provider = provider?.Split('/').LastOrDefault()?.Replace("\"", "").TrimEnd(']') ?? "",
                         instanceCount
                     });
                 }
             }
-
             return Ok(new { resources, totalCount = resources.Count, message = $"{resources.Count} resource(s) will be destroyed." });
         }
         catch (Exception ex)
@@ -630,151 +399,45 @@ public class RunsController : ControllerBase
         }
     }
 
-    // In-memory destroy progress tracking
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DestroyProgress> _destroyProgress = new();
-
-    public record DestroyProgress(string Status, string Output, string? Error, DateTime StartedAt, DateTime? CompletedAt);
-
     [HttpGet("destroy-status/{workspaceId:guid}")]
     [Authorize(Policy = "ViewerOrAbove")]
-    public IActionResult GetDestroyStatus(Guid workspaceId)
+    public async Task<IActionResult> GetDestroyStatus(Guid workspaceId, CancellationToken ct)
     {
-        if (_destroyProgress.TryGetValue(workspaceId.ToString(), out var progress))
+        if (!await _access.CanAccessWorkspaceAsync(User, workspaceId, "read", ct))
+            return Error(404, "NOT_FOUND", "Workspace not found");
+        var progress = TerraformApplyService.GetDestroyProgress(workspaceId);
+        if (progress is not null)
             return Ok(new { status = progress.Status, output = progress.Output, error = progress.Error, startedAt = progress.StartedAt, completedAt = progress.CompletedAt });
         return Ok(new { status = "idle", output = "", error = (string?)null });
     }
 
-    /// <summary>Destroy all resources in a workspace</summary>
+    /// <summary>Destroy all resources in a workspace (requires AllowRealAwsApply).</summary>
     [HttpPost("destroy")]
     [Authorize(Policy = "OperatorOrAdmin")]
     [TypeFilter(typeof(WorkspacePermissionAttribute), Arguments = new object[] { "destroy" })]
     public async Task<IActionResult> DestroyWorkspace([FromBody] DestroyRequest req, CancellationToken ct)
     {
-        var db = HttpContext.RequestServices.GetRequiredService<TerraformValidation.Infrastructure.Persistence.PlatformDbContext>();
-        var workspace = await db.Workspaces.FindAsync(new object[] { req.WorkspaceId }, ct);
-        if (workspace is null) return NotFound(new { error = "Workspace not found" });
-        var lockEnabled = HttpContext.RequestServices.GetRequiredService<IOptions<TerraformValidation.Application.Configuration.FeatureFlagsConfig>>().Value.EnableWorkspaceLocking;
-        if (lockEnabled && workspace.IsLocked) return BadRequest(new { error = "Workspace is locked" });
-
-        var sourceDir = workspace.TerraformDirectoryPath;
-        // Use isolated dir if exists
-        var isolatedDir = Path.Combine(Path.GetTempPath(), "tf-platform-workspaces", workspace.Id.ToString());
-        if (Directory.Exists(isolatedDir)) sourceDir = isolatedDir;
-        if (!Directory.Exists(sourceDir)) return BadRequest(new { error = "Terraform directory not found" });
-
-        if (lockEnabled) { workspace.IsLocked = true; workspace.LockedBy = "destroy"; workspace.LockedAt = DateTime.UtcNow; }
-        await db.SaveChangesAsync(ct);
-
-        var wsId = req.WorkspaceId.ToString();
-        _destroyProgress[wsId] = new DestroyProgress("running", "", null, DateTime.UtcNow, null);
-
-        var scopeFactory = HttpContext.RequestServices.GetRequiredService<IServiceScopeFactory>();
-        var capturedSourceDir = sourceDir;
-
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                using var scope = scopeFactory.CreateScope();
-                var dbScoped = scope.ServiceProvider.GetRequiredService<TerraformValidation.Infrastructure.Persistence.PlatformDbContext>();
-
-                var envVars = new Dictionary<string, string> { ["TF_IN_AUTOMATION"] = "true", ["TF_CLI_ARGS_init"] = "-backend=false" };
-                var variables = await dbScoped.WorkspaceVariables.Where(v => v.WorkspaceId == req.WorkspaceId).ToListAsync();
-                foreach (var v in variables)
-                {
-                    if (v.Category == "environment") envVars[v.Key] = v.Value;
-                    else if (v.Category == "terraform") envVars[$"TF_VAR_{v.Key}"] = v.Value;
-                }
-                if (envVars.TryGetValue("AWS_ACCESS_KEY_ID", out var ak) && !envVars.ContainsKey("TF_VAR_access_key")) envVars["TF_VAR_access_key"] = ak;
-                if (envVars.TryGetValue("AWS_SECRET_ACCESS_KEY", out var sk) && !envVars.ContainsKey("TF_VAR_secret_key")) envVars["TF_VAR_secret_key"] = sk;
-                if (envVars.TryGetValue("AWS_DEFAULT_REGION", out var rg)) { if (!envVars.ContainsKey("TF_VAR_region")) envVars["TF_VAR_region"] = rg; }
-
-                // Set TF_VAR_environment from workspace environment name
-                var wsForEnv = await dbScoped.Workspaces.FindAsync(new object[] { req.WorkspaceId });
-                if (wsForEnv?.EnvironmentName is not null && !envVars.ContainsKey("TF_VAR_environment"))
-                    envVars["TF_VAR_environment"] = wsForEnv.EnvironmentName;
-
-                // Set up AWS config
-                var emptyConfigDir = Path.Combine(Path.GetTempPath(), "tf-platform-empty-aws");
-                Directory.CreateDirectory(emptyConfigDir);
-                var region = envVars.GetValueOrDefault("AWS_DEFAULT_REGION", "us-east-1");
-                System.IO.File.WriteAllText(Path.Combine(emptyConfigDir, "config"), $"[default]\nregion = {region}\n");
-                if (envVars.TryGetValue("AWS_ACCESS_KEY_ID", out var dak) && envVars.TryGetValue("AWS_SECRET_ACCESS_KEY", out var dsk))
-                    System.IO.File.WriteAllText(Path.Combine(emptyConfigDir, "credentials"), $"[default]\naws_access_key_id = {dak}\naws_secret_access_key = {dsk}\n");
-
-                string? cf = null, co = null;
-                foreach (var tf in Directory.GetFiles(capturedSourceDir, "*.tf"))
-                {
-                    var c = System.IO.File.ReadAllText(tf);
-                    if (c.Contains("cloud {")) { cf = tf; co = c; var idx = c.IndexOf("cloud {"); var ls = c.LastIndexOf('\n', idx); if (ls < 0) ls = 0; else ls++; var bc = 0; var ei = idx; for (var i = idx; i < c.Length; i++) { if (c[i] == '{') bc++; else if (c[i] == '}') { bc--; if (bc == 0) { ei = i + 1; break; } } } if (ei < c.Length && c[ei] == '\r') ei++; if (ei < c.Length && c[ei] == '\n') ei++; System.IO.File.WriteAllText(tf, c[..ls] + c[ei..]); break; }
-                }
-
-                try
-                {
-                    using var process = new System.Diagnostics.Process();
-                    process.StartInfo = new System.Diagnostics.ProcessStartInfo
-                    {
-                        FileName = "terraform", Arguments = "destroy -auto-approve -no-color -input=false",
-                        WorkingDirectory = capturedSourceDir, RedirectStandardOutput = true, RedirectStandardError = true,
-                        UseShellExecute = false, CreateNoWindow = true,
-                    };
-                    foreach (var (key, value) in envVars) process.StartInfo.EnvironmentVariables[key] = value;
-                    process.StartInfo.EnvironmentVariables["AWS_CONFIG_FILE"] = Path.Combine(emptyConfigDir, "config");
-                    process.StartInfo.EnvironmentVariables["AWS_SHARED_CREDENTIALS_FILE"] = Path.Combine(emptyConfigDir, "credentials");
-                    process.StartInfo.EnvironmentVariables.Remove("AWS_PROFILE");
-
-                    // Stream output line by line for live progress
-                    var outputBuilder = new System.Text.StringBuilder();
-                    process.OutputDataReceived += (_, e) => { if (e.Data != null) { outputBuilder.AppendLine(e.Data); _destroyProgress[wsId] = _destroyProgress[wsId] with { Output = outputBuilder.ToString() }; } };
-                    process.ErrorDataReceived += (_, e) => { if (e.Data != null) { outputBuilder.AppendLine(e.Data); _destroyProgress[wsId] = _destroyProgress[wsId] with { Output = outputBuilder.ToString() }; } };
-
-                    process.Start();
-                    process.BeginOutputReadLine();
-                    process.BeginErrorReadLine();
-
-                    using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(10));
-                    await process.WaitForExitAsync(cts.Token);
-
-                    _destroyProgress[wsId] = new DestroyProgress(
-                        process.ExitCode == 0 ? "success" : "failed",
-                        outputBuilder.ToString(),
-                        process.ExitCode != 0 ? "Terraform destroy failed" : null,
-                        _destroyProgress[wsId].StartedAt, DateTime.UtcNow);
-                }
-                finally
-                {
-                    if (cf is not null && co is not null) System.IO.File.WriteAllText(cf, co);
-                }
-
-                // Unlock
-                var ws = await dbScoped.Workspaces.FindAsync(new object[] { req.WorkspaceId });
-                if (ws is null) ws = await dbScoped.Workspaces.FirstOrDefaultAsync(w => w.LockedBy == "destroy");
-                if (ws is not null) { ws.IsLocked = false; ws.LockedBy = null; ws.LockedAt = null; ws.UpdatedAt = DateTime.UtcNow; }
-                await dbScoped.SaveChangesAsync();
-            }
-            catch (Exception ex)
-            {
-                _destroyProgress[wsId] = new DestroyProgress("failed", _destroyProgress.GetValueOrDefault(wsId)?.Output ?? "", ex.Message, _destroyProgress.GetValueOrDefault(wsId)?.StartedAt ?? DateTime.UtcNow, DateTime.UtcNow);
-                try
-                {
-                    using var scope = scopeFactory.CreateScope();
-                    var dbScoped = scope.ServiceProvider.GetRequiredService<TerraformValidation.Infrastructure.Persistence.PlatformDbContext>();
-                    var ws = await dbScoped.Workspaces.FindAsync(new object[] { req.WorkspaceId });
-                    if (ws is not null) { ws.IsLocked = false; ws.LockedBy = null; ws.LockedAt = null; }
-                    await dbScoped.SaveChangesAsync();
-                }
-                catch { }
-            }
-        });
-
-        return Ok(new { status = "running", destroyId = Guid.NewGuid(), message = "Destroy started" });
+        if (!await _access.CanAccessWorkspaceAsync(User, req.WorkspaceId, "destroy", ct))
+            return Error(403, "FORBIDDEN", "You do not have 'destroy' permission on this workspace");
+        var service = HttpContext.RequestServices.GetRequiredService<TerraformApplyService>();
+        var result = await service.StartDestroyAsync(req.WorkspaceId, CurrentUserId, ct);
+        return result.Status == OperationStartStatus.Started
+            ? Ok(new { status = "running", destroyId = Guid.NewGuid(), message = result.Message })
+            : ToActionResult(result);
     }
 
     [HttpGet("search")]
     [Authorize(Policy = "ViewerOrAbove")]
     public async Task<IActionResult> SearchRuns([FromQuery] SearchQuery query, CancellationToken ct)
     {
-        var results = await _searchService.SearchAsync(query, ct);
+        var readable = await _access.ReadableWorkspaceIdsAsync(User, _orgContext.CurrentOrg, ct);
+        var results = await _searchService.SearchAsync(query, ct, readable);
+        foreach (var run in results.Items)
+        {
+            run.PlanJson = null;
+            run.ExecutionLogs = null;
+            run.ApplyOutput = null;
+        }
         return Ok(results);
     }
 
@@ -805,7 +468,5 @@ public class RunsController : ControllerBase
         };
     }
 }
-
-
 
 public record DestroyRequest(Guid WorkspaceId);

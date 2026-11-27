@@ -30,23 +30,40 @@ ssh -i ~/.ssh/your-key.pem ubuntu@YOUR_STATIC_IP
 
 ### 5. Run Setup Script
 ```bash
-curl -sSL https://raw.githubusercontent.com/YOUR_REPO/main/deploy/setup.sh | bash
-```
-Or manually:
-```bash
 git clone https://github.com/YOUR_REPO.git /opt/terraform-platform/app
 cd /opt/terraform-platform/app/deploy
-chmod +x setup.sh deploy.sh
+chmod +x setup.sh deploy.sh postgres-init/*.sh
 ./setup.sh
 ```
+
+`setup.sh` installs Docker and Node.js, pulls the Terraform runner image, and creates
+`/opt/terraform-platform/.env` with generated passwords and a JWT signing key. It never
+overwrites an existing `.env`.
 
 ### 6. Configure
 ```bash
 nano /opt/terraform-platform/.env
 ```
-Set:
-- `DB_PASSWORD` — strong random password
-- `OPENAI_API_KEY` — your OpenAI key (optional, for AI features)
+
+| Setting | Meaning |
+|---|---|
+| `DB_PASSWORD`, `DB_APP_PASSWORD`, `REDIS_PASSWORD`, `JWT_SECRET` | Generated. The API refuses to start without `JWT_SECRET`. |
+| `DB_APP_USER` | Database role the API uses. `platform` by default. Set it to `platform_app` (and `DB_APP_PASSWORD` to `PLATFORM_APP_PASSWORD`) to have PostgreSQL enforce tenant isolation with row-level security as well. |
+| `DOCKER_GID` | Group id of the Docker socket, so the API can start Terraform runner containers. |
+| `ALLOW_REAL_AWS_APPLY` | `false` by default: the platform only plans against real AWS, and apply/destroy requests are refused and recorded as security alerts. Set to `true` only if this platform may change real infrastructure. |
+| `CORS_ORIGIN` | Public URL of the UI, for example `https://your-domain.com`. |
+| `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | Optional, for the AI assistant. |
+
+**Terraform environments.** Runs need the `dev`/`qa`/`staging`/`prod` environments (AWS account
+id, IAM role to assume, state bucket and lock table). Put them in
+`deploy/appsettings.Production.json` and mount it into the `api` container, using the
+`Platform:Environments` and `Platform:AwsAccounts` sections from
+`src/TerraformValidation.Api/appsettings.Development.json` as the template. Without them every run
+is rejected with "unknown environment".
+
+**Static analysis.** TFLint and Checkov are not in the API image. When they are missing, runs
+continue and the report says the scan was skipped (it is never shown as clean). Install them in the
+image, or set `Platform__StaticAnalysis__RequireTools=true` to fail runs instead.
 
 ### 7. Deploy
 ```bash
@@ -55,14 +72,19 @@ cd /opt/terraform-platform/app/deploy
 ./deploy.sh
 ```
 
+On first start the API applies the database migrations (tables, indexes, row-level-security
+policies). Set `Platform__ApplyMigrationsOnStartup=false` if you run migrations separately.
+
 ### 8. Access
 Open `http://YOUR_STATIC_IP` in your browser.
 
 ---
 
-## SSL/HTTPS (Optional but recommended)
+## SSL/HTTPS (recommended)
 
-After deployment, add free SSL with Let's Encrypt:
+The bundled Nginx container listens on port 80 only. Terminate HTTPS in front of it, for example
+with a host-level Nginx or Caddy and a Let's Encrypt certificate, or a Lightsail load balancer.
+With certbot on the host:
 
 ```bash
 sudo apt-get install -y certbot python3-certbot-nginx
@@ -74,22 +96,25 @@ sudo certbot --nginx -d your-domain.com
 ## Architecture on Lightsail
 
 ```
-┌──────────────────────────────────────────────┐
-│          Lightsail Instance ($20/mo)          │
-│          Ubuntu 22.04, 4GB RAM               │
-│                                              │
-│  ┌─────────┐  ┌──────────┐  ┌────────────┐ │
-│  │  Nginx  │  │ .NET API │  │ PostgreSQL │ │
-│  │  :80    │→ │  :5000   │  │  :5432     │ │
-│  │  :443   │  │ +Workers │  │            │ │
-│  └─────────┘  └──────────┘  └────────────┘ │
-│                                              │
-│  ┌───────────────┐  ┌─────────────────────┐ │
-│  │  Redis :6379  │  │  /data/workspaces   │ │
-│  │  (cache+queue)│  │  (terraform state)  │ │
-│  └───────────────┘  └─────────────────────┘ │
-└──────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────┐
+│               Lightsail Instance ($20/mo)            │
+│               Ubuntu 22.04, 4GB RAM                  │
+│                                                      │
+│  ┌─────────┐  ┌──────────┐  ┌────────────┐           │
+│  │  Nginx  │  │ .NET API │  │ PostgreSQL │           │
+│  │  :80    │→ │  :5000   │  │  :5432     │           │
+│  │         │  │ +Workers │  │            │           │
+│  └─────────┘  └────┬─────┘  └────────────┘           │
+│                    │ Docker socket                   │
+│  ┌───────────────┐ │ ┌─────────────────────────────┐ │
+│  │  Redis :6379  │ └→│ Terraform runner containers │ │
+│  │ (queue+locks) │   │ /opt/terraform-platform/work│ │
+│  └───────────────┘   └─────────────────────────────┘ │
+└──────────────────────────────────────────────────────┘
 ```
+
+The API needs the Docker socket to start runner containers. Access to the socket is equivalent to
+root on the host, so keep the server dedicated to the platform.
 
 ---
 
@@ -132,5 +157,4 @@ docker exec $(docker ps -qf "name=postgres") pg_dump -U platform platformdb > ba
 | Snapshots (backups) | $2 |
 | **Total** | **$22/month** |
 
-Compare to Terraform Cloud: **$1,750/month** for 50 users.
-**You save $1,728/month ($20,736/year)**.
+Lightsail prices change; check the current price list before relying on these figures.

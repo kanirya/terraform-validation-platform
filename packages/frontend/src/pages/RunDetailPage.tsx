@@ -7,6 +7,7 @@ import SkeletonScreen from '../components/common/SkeletonScreen';
 import ResourceSummaryBar from '../components/runs/ResourceSummaryBar';
 import PlanDiffView from '../components/runs/PlanDiffView';
 import PolicyCheckPanel from '../components/runs/PolicyCheckPanel';
+import StaticAnalysisPanel from '../components/runs/StaticAnalysisPanel';
 import CostPanel from '../components/runs/CostPanel';
 import CostEstimationPanel from '../components/runs/CostEstimationPanel';
 import PromotionPanel from '../components/workspace/PromotionPanel';
@@ -518,6 +519,9 @@ const RunDetailPage: React.FC = () => {
               ))}
             </div>
           )}
+
+          {/* TFLint / Checkov results */}
+          {done && <StaticAnalysisPanel data={report?.staticAnalysis} />}
 
           {/* Policy Check Results */}
           {done && !planFailed && (

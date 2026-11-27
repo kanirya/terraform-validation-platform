@@ -112,7 +112,7 @@ public class WorkspaceService : IWorkspaceService
         await _repository.DeleteAsync(id, ct);
     }
 
-    public async Task<Guid> TriggerRunAsync(Guid workspaceId, CancellationToken ct = default, bool refreshFirst = false)
+    public async Task<Guid> TriggerRunAsync(Guid workspaceId, CancellationToken ct = default, bool refreshFirst = false, string? initiatedBy = null)
     {
         var entity = await _repository.GetByIdAsync(workspaceId, ct)
             ?? throw new NotFoundException("Workspace", workspaceId);
@@ -146,7 +146,7 @@ public class WorkspaceService : IWorkspaceService
             Mode: ExecutionMode.PlanOnly,
             TerraformVersion: null,
             SourceRef: new SourceReference(tfDir, tfvarsPath),
-            InitiatedBy: "workspace-trigger",
+            InitiatedBy: initiatedBy ?? "workspace-trigger",
             WorkspaceId: workspaceId,
             RefreshFirst: refreshFirst);
 
@@ -155,14 +155,17 @@ public class WorkspaceService : IWorkspaceService
 
     public async Task<List<Run>> ListRunsForWorkspaceAsync(Guid workspaceId, string terraformDirectoryPath, CancellationToken ct = default)
     {
-        // Get all runs and filter by workspace's terraform directory path in SourceRef
-        var allRuns = await _db.Runs
+        // Runs linked to the workspace, plus older unlinked runs that used its directory.
+        // (Previously every run of every workspace was loaded into memory and matched by path.)
+        var candidates = await _db.Runs
+            .Where(r => r.WorkspaceId == workspaceId || r.WorkspaceId == null)
             .OrderByDescending(r => r.CreatedAt)
             .ToListAsync(ct);
 
-        return allRuns
-            .Where(r => r.SourceRef?.Repository != null &&
-                string.Equals(r.SourceRef.Repository, terraformDirectoryPath, StringComparison.OrdinalIgnoreCase))
+        return candidates
+            .Where(r => r.WorkspaceId == workspaceId ||
+                (r.SourceRef?.Repository != null &&
+                 string.Equals(r.SourceRef.Repository, terraformDirectoryPath, StringComparison.OrdinalIgnoreCase)))
             .ToList();
     }
 

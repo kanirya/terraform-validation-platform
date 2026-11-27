@@ -88,7 +88,10 @@ public class FilesystemBrowser : IFilesystemBrowser
         foreach (var root in _config.AllowedRoots)
         {
             var normalizedRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            if (normalizedPath.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase))
+            // Match the root itself or a path below it; a plain prefix test would also accept
+            // siblings such as "C:\source-old" for the root "C:\source".
+            if (normalizedPath.Equals(normalizedRoot, StringComparison.OrdinalIgnoreCase) ||
+                normalizedPath.StartsWith(normalizedRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
                 return true;
         }
         return false;

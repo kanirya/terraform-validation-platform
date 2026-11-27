@@ -24,7 +24,9 @@ public record AgentTask(
     Guid WorkspaceId,
     string? UserInstruction, // Natural language instruction for custom tasks
     bool DryRun, // If true, only show what would be done
-    Dictionary<string, string>? Parameters);
+    Dictionary<string, string>? Parameters,
+    string? SourceDirectory = null,          // the workspace's Terraform directory (edits are applied here)
+    TerraformValidation.Application.DTOs.ExecutionVariables? Variables = null); // credentials/variables for terraform commands
 
 public record AgentExecutionResult(
     string Status, // "success", "partial", "failed", "dry-run"

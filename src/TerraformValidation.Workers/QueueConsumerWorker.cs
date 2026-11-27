@@ -57,6 +57,15 @@ public class QueueConsumerWorker : BackgroundService
                     continue;
                 }
 
+                // Enforce the global and per-environment concurrency limits (Requirements 18.1-18.4, 37.4).
+                // A job that cannot start yet goes back to the head of the queue, keeping FIFO order.
+                if (!await queueManager.AcquireSlotAsync(job.Environment, stoppingToken))
+                {
+                    await queueManager.RequeueAtHeadAsync(job, stoppingToken);
+                    await Task.Delay(Math.Max(1000, _config.HeartbeatIntervalMs / 2), stoppingToken);
+                    continue;
+                }
+
                 _logger.LogInformation(
                     "QueueConsumerWorker {WorkerId} processing run {RunId}",
                     workerId, job.RunId);
@@ -92,6 +101,11 @@ public class QueueConsumerWorker : BackgroundService
                     {
                         _logger.LogError(markEx, "Failed to mark run {RunId} as failed", job.RunId);
                     }
+                }
+                finally
+                {
+                    try { await queueManager.ReleaseSlotAsync(job.Environment, CancellationToken.None); }
+                    catch (Exception releaseEx) { _logger.LogWarning(releaseEx, "Failed to release the concurrency slot for run {RunId}", job.RunId); }
                 }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)

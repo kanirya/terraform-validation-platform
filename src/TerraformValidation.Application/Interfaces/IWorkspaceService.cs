@@ -9,6 +9,6 @@ public interface IWorkspaceService
     Task<List<WorkspaceResponse>> ListAsync(string? environmentFilter = null, CancellationToken ct = default);
     Task<WorkspaceResponse> UpdateAsync(Guid id, UpdateWorkspaceRequest request, CancellationToken ct = default);
     Task DeleteAsync(Guid id, CancellationToken ct = default);
-    Task<Guid> TriggerRunAsync(Guid workspaceId, CancellationToken ct = default, bool refreshFirst = false);
+    Task<Guid> TriggerRunAsync(Guid workspaceId, CancellationToken ct = default, bool refreshFirst = false, string? initiatedBy = null);
     Task<List<Domain.Entities.Run>> ListRunsForWorkspaceAsync(Guid workspaceId, string terraformDirectoryPath, CancellationToken ct = default);
 }

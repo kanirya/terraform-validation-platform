@@ -6,4 +6,5 @@ public record StaticAnalysisData(
     List<LintIssueData> TflintErrors,
     List<LintIssueData> TflintWarnings,
     List<SecurityCheckData> CheckovPassed,
-    List<SecurityCheckData> CheckovFailed);
+    List<SecurityCheckData> CheckovFailed,
+    List<string>? Notices = null);

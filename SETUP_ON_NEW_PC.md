@@ -90,6 +90,27 @@ Open the Vite URL printed in the terminal, usually:
 http://localhost:5173
 ```
 
+## Folders the Platform May Open
+
+`src/TerraformValidation.Api/appsettings.Development.json` lists the folders the folder browser and
+local workspaces may use, under `Platform:Workspace:AllowedRoots`. The checked-in values point at
+`C:\Users\KamranAli\...`. On another PC, change them to your own folders, for example:
+
+```json
+"Workspace": {
+  "AllowedRoots": ["C:\\Creative Work\\TF AWS semulation\\test-terraform", "C:\\Users\\<you>\\source"]
+}
+```
+
+## Plan-Only, Local Apply and Real Apply
+
+- **Plan-only** runs plan against the AWS account in the workspace's variables. Applying or
+  destroying them is refused unless `Platform:FeatureFlags:AllowRealAwsApply` is `true`.
+- **Local-apply** runs need LocalStack (`docker compose up -d` starts it) and
+  `Platform:FeatureFlags:EnableLocalstack=true`. They plan and apply against LocalStack only.
+- TFLint and Checkov are optional. When they are not installed the run report says the scan was
+  skipped. Install them (`choco install tflint`, `pip install checkov`) for full static analysis.
+
 ## Terraform Sample Folder
 
 The sample Terraform files are in:
