@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { listVcsProviders, createVcsProvider, updateVcsProvider, testVcsProvider, deleteVcsProvider, getFeatureFlags, updateFeatureFlags, getAiConfig, updateAiConfig, type VcsProviderDto, type FeatureFlags } from '../api/client';
+import { listVcsProviders, createVcsProvider, updateVcsProvider, testVcsProvider, deleteVcsProvider, getFeatureFlags, updateFeatureFlags, type VcsProviderDto, type FeatureFlags } from '../api/client';
 import Button from '../components/common/Button';
 import Modal from '../components/common/Modal';
+import AiKeyManager from '../components/common/AiKeyManager';
+import { useOrgRole } from '../hooks/useOrgRole';
 import WebhooksSection from '../components/workspace/WebhooksSection';
 import NotificationPreferencesSection from '../components/common/NotificationPreferencesSection';
 import styles from './SettingsPage.module.css';
@@ -18,12 +20,10 @@ const SettingsPage: React.FC = () => {
   const [formOrg, setFormOrg] = useState('');
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [aiConfig, setAiConfig] = useState<any>(null);
-  const [aiSaving, setAiSaving] = useState(false);
-  const [aiSuccess, setAiSuccess] = useState(false);
+  const { isAdmin } = useOrgRole();
 
   const fetchProviders = async () => { setLoading(true); try { setProviders(await listVcsProviders()); } catch { } setLoading(false); };
-  useEffect(() => { fetchProviders(); getFeatureFlags().then(setFlags).catch(() => {}); getAiConfig().then(setAiConfig).catch(() => {}); }, []);
+  useEffect(() => { fetchProviders(); getFeatureFlags().then(setFlags).catch(() => {}); }, []);
 
   const toggleFlag = async (key: keyof FeatureFlags) => {
     if (!flags) return;
@@ -163,106 +163,13 @@ const SettingsPage: React.FC = () => {
         </div>
         <div>
           <div className={styles.section}>
-            <h2 className={styles.sectionTitle}>🤖 AI / LLM Configuration</h2>
-            <p className={styles.sectionDesc}>Configure AI provider and API keys for code suggestions, plan reviews, and infrastructure analysis.</p>
-            {aiConfig && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                {/* Provider selection */}
-                <div style={{ display: 'flex', gap: 8 }}>
-                  {['openai', 'anthropic'].map(p => (
-                    <button key={p} onClick={() => setAiConfig({ ...aiConfig, provider: p })} style={{
-                      padding: '8px 16px', borderRadius: 8, border: `1px solid ${aiConfig.provider === p ? 'var(--accent)' : 'rgba(255,255,255,0.08)'}`,
-                      background: aiConfig.provider === p ? 'rgba(0,153,255,0.08)' : 'none', color: aiConfig.provider === p ? 'var(--accent)' : 'var(--text-secondary)',
-                      cursor: 'pointer', fontSize: 13, fontWeight: 500, fontFamily: 'var(--font-family)',
-                    }}>
-                      {p === 'openai' ? '🟢 OpenAI' : '🟣 Anthropic'}
-                    </button>
-                  ))}
-                </div>
-
-                {/* OpenAI settings */}
-                {aiConfig.provider === 'openai' && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    <div>
-                      <label style={{ fontSize: 11, color: 'var(--text-muted)', display: 'block', marginBottom: 4 }}>OpenAI API Key</label>
-                      <input type="password" placeholder={aiConfig.openAiKeyConfigured ? '••••••••••••••••' : 'sk-...'} onChange={e => setAiConfig({ ...aiConfig, openAiApiKey: e.target.value })}
-                        style={{ width: '100%', padding: '8px 12px', borderRadius: 6, border: '1px solid var(--border-color)', background: 'rgba(255,255,255,0.03)', color: '#fff', fontSize: 13, fontFamily: 'var(--font-mono)' }} />
-                      {aiConfig.openAiKeyConfigured && <span style={{ fontSize: 10, color: 'var(--color-success)' }}>✓ Key configured</span>}
-                    </div>
-                    <div>
-                      <label style={{ fontSize: 11, color: 'var(--text-muted)', display: 'block', marginBottom: 4 }}>Model</label>
-                      <select value={aiConfig.openAiModel ?? 'gpt-4o'} onChange={e => setAiConfig({ ...aiConfig, openAiModel: e.target.value })}
-                        style={{ width: '100%', padding: '8px 12px', borderRadius: 6, border: '1px solid var(--border-color)', background: '#111', color: '#fff', fontSize: 13 }}>
-                        <option value="gpt-4o">GPT-4o</option>
-                        <option value="gpt-4o-mini">GPT-4o Mini</option>
-                        <option value="gpt-4-turbo">GPT-4 Turbo</option>
-                        <option value="o1-mini">o1-mini</option>
-                      </select>
-                    </div>
-                  </div>
-                )}
-
-                {/* Anthropic settings */}
-                {aiConfig.provider === 'anthropic' && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    <div>
-                      <label style={{ fontSize: 11, color: 'var(--text-muted)', display: 'block', marginBottom: 4 }}>Anthropic API Key</label>
-                      <input type="password" placeholder={aiConfig.anthropicKeyConfigured ? '••••••••••••••••' : 'sk-ant-...'} onChange={e => setAiConfig({ ...aiConfig, anthropicApiKey: e.target.value })}
-                        style={{ width: '100%', padding: '8px 12px', borderRadius: 6, border: '1px solid var(--border-color)', background: 'rgba(255,255,255,0.03)', color: '#fff', fontSize: 13, fontFamily: 'var(--font-mono)' }} />
-                      {aiConfig.anthropicKeyConfigured && <span style={{ fontSize: 10, color: 'var(--color-success)' }}>✓ Key configured</span>}
-                    </div>
-                    <div>
-                      <label style={{ fontSize: 11, color: 'var(--text-muted)', display: 'block', marginBottom: 4 }}>Model</label>
-                      <select value={aiConfig.anthropicModel ?? 'claude-sonnet-4-20250514'} onChange={e => setAiConfig({ ...aiConfig, anthropicModel: e.target.value })}
-                        style={{ width: '100%', padding: '8px 12px', borderRadius: 6, border: '1px solid var(--border-color)', background: '#111', color: '#fff', fontSize: 13 }}>
-                        <option value="claude-sonnet-4-20250514">Claude Sonnet 4</option>
-                        <option value="claude-3-5-sonnet-20241022">Claude 3.5 Sonnet</option>
-                        <option value="claude-3-5-haiku-20241022">Claude 3.5 Haiku</option>
-                        <option value="claude-3-opus-20240229">Claude 3 Opus</option>
-                      </select>
-                    </div>
-                  </div>
-                )}
-
-                {/* Max tokens */}
-                <div>
-                  <label style={{ fontSize: 11, color: 'var(--text-muted)', display: 'block', marginBottom: 4 }}>Max Tokens</label>
-                  <input type="number" value={aiConfig.maxTokens ?? 4096} onChange={e => setAiConfig({ ...aiConfig, maxTokens: parseInt(e.target.value) || 4096 })}
-                    style={{ width: 120, padding: '8px 12px', borderRadius: 6, border: '1px solid var(--border-color)', background: 'rgba(255,255,255,0.03)', color: '#fff', fontSize: 13 }} />
-                </div>
-
-                {/* Enable/disable toggle */}
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 0', borderTop: '1px solid rgba(255,255,255,0.04)' }}>
-                  <div>
-                    <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-primary)' }}>Enable AI Features</div>
-                    <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.35)' }}>Plan reviews, code suggestions, agent actions</div>
-                  </div>
-                  <button onClick={() => setAiConfig({ ...aiConfig, enabled: !aiConfig.enabled })} style={{
-                    width: 40, height: 22, borderRadius: 11, border: 'none', cursor: 'pointer', position: 'relative', transition: 'background 0.2s',
-                    background: aiConfig.enabled ? '#22c55e' : 'rgba(255,255,255,0.1)',
-                  }}>
-                    <div style={{ width: 16, height: 16, borderRadius: '50%', background: '#fff', position: 'absolute', top: 3, transition: 'left 0.2s', left: aiConfig.enabled ? 21 : 3 }} />
-                  </button>
-                </div>
-
-                {/* Save button */}
-                <button onClick={async () => {
-                  setAiSaving(true); setAiSuccess(false);
-                  try {
-                    const updated = await updateAiConfig(aiConfig);
-                    setAiConfig(updated); setAiSuccess(true);
-                    setTimeout(() => setAiSuccess(false), 3000);
-                  } catch {}
-                  setAiSaving(false);
-                }} disabled={aiSaving} style={{
-                  padding: '8px 16px', borderRadius: 6, border: '1px solid var(--accent)', background: 'rgba(0,153,255,0.08)',
-                  color: 'var(--accent)', fontSize: 12, fontWeight: 600, cursor: 'pointer', alignSelf: 'flex-start', fontFamily: 'var(--font-family)',
-                }}>
-                  {aiSaving ? 'Saving...' : aiSuccess ? '✓ Saved!' : 'Save AI Settings'}
-                </button>
-              </div>
-            )}
-            {!aiConfig && <div style={{ color: 'var(--text-ghost)', fontSize: 12 }}>Loading AI configuration...</div>}
+            <h2 className={styles.sectionTitle}>🤖 Company AI key</h2>
+            <p className={styles.sectionDesc}>
+              The infrastructure agent uses this company's key for all of its workspaces, before any server-wide key.
+              Keys are validated with the provider when saved, stored encrypted and never shown again.
+              Only organization admins can save, replace or remove them.
+            </p>
+            <AiKeyManager scope="organization" editable={isAdmin} />
           </div>
 
           <div className={styles.section}>

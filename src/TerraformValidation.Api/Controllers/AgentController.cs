@@ -129,10 +129,21 @@ public class AgentController : ControllerBase
     // Status
     // ------------------------------------------------------------------------------------------
 
+    /// <summary>
+    /// Which model the agent would use. With <paramref name="workspaceId"/> the model is resolved for that
+    /// workspace's organization (its company key), after checking the caller can read the workspace.
+    /// </summary>
     [HttpGet("status")]
-    public async Task<IActionResult> GetStatus(CancellationToken ct)
+    public async Task<IActionResult> GetStatus([FromQuery] Guid? workspaceId, CancellationToken ct)
     {
-        var endpoint = await _endpoints.ResolveAsync(WorkspaceAccessService.GetUserId(User), OrganizationId(), ct);
+        var organizationId = OrganizationId();
+        if (workspaceId is { } id)
+        {
+            var (workspace, error) = await LoadWorkspaceAsync(id, "read", ct);
+            if (error is not null) return error;
+            organizationId = workspace!.OrganizationId;
+        }
+        var endpoint = await _endpoints.ResolveAsync(WorkspaceAccessService.GetUserId(User), organizationId, ct);
         return Ok(new
         {
             enabled = _config.Enabled,

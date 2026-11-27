@@ -156,6 +156,18 @@ public class ConversationContextPreservationPropertyTests
 
         public Task<bool> ValidateAndStoreAsync(Guid? orgId, Guid? userId, string providerId, string apiKey, CancellationToken ct = default)
             => Task.FromResult(true);
+
+        public Task<string?> GetOrganizationKeyAsync(Guid orgId, string providerId, CancellationToken ct = default)
+            => Task.FromResult<string?>(null);
+
+        public Task<string?> GetPersonalKeyAsync(Guid userId, string providerId, CancellationToken ct = default)
+            => Task.FromResult<string?>(null);
+
+        public Task<IReadOnlyList<AiKeyStatus>> ListKeysAsync(Guid? orgId, Guid? userId, CancellationToken ct = default)
+            => Task.FromResult<IReadOnlyList<AiKeyStatus>>(Array.Empty<AiKeyStatus>());
+
+        public Task<bool> DeleteKeyAsync(Guid? orgId, Guid? userId, string providerId, CancellationToken ct = default)
+            => Task.FromResult(false);
     }
 
     // Preferences are never consulted because every ChatAsync call passes an explicit providerId.

@@ -1,10 +1,13 @@
 using System.Security.Claims;
 using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using TerraformValidation.Api.Controllers;
 using TerraformValidation.Application.Interfaces;
+using TerraformValidation.Domain.Entities;
+using TerraformValidation.Domain.Models;
 
 namespace TerraformValidation.IntegrationTests;
 
@@ -66,6 +69,12 @@ public class AiChatControllerTests
     {
         // Providers that have a configured key.
         public HashSet<string> ConfiguredProviders = new(StringComparer.OrdinalIgnoreCase);
+        public bool ValidResult = true;
+        public bool DeleteResult = true;
+        public List<AiKeyStatus> Statuses = new();
+        public List<(Guid? Org, Guid? User, string Provider)> Stored = new();
+        public List<(Guid? Org, Guid? User)> ListArgs = new();
+        public List<(Guid? Org, Guid? User, string Provider)> Deleted = new();
 
         public Task<string?> ResolveKeyAsync(Guid userId, Guid orgId, string providerId, CancellationToken ct = default)
             => Task.FromResult(ConfiguredProviders.Contains(providerId) ? "sk-test-key" : null);
@@ -74,18 +83,57 @@ public class AiChatControllerTests
             => Task.CompletedTask;
 
         public Task<bool> ValidateAndStoreAsync(Guid? orgId, Guid? userId, string providerId, string apiKey, CancellationToken ct = default)
-            => Task.FromResult(true);
+        {
+            if (ValidResult) Stored.Add((orgId, userId, providerId));
+            return Task.FromResult(ValidResult);
+        }
+
+        public Task<string?> GetOrganizationKeyAsync(Guid orgId, string providerId, CancellationToken ct = default)
+            => Task.FromResult<string?>(null);
+
+        public Task<string?> GetPersonalKeyAsync(Guid userId, string providerId, CancellationToken ct = default)
+            => Task.FromResult<string?>(null);
+
+        public Task<IReadOnlyList<AiKeyStatus>> ListKeysAsync(Guid? orgId, Guid? userId, CancellationToken ct = default)
+        {
+            ListArgs.Add((orgId, userId));
+            return Task.FromResult<IReadOnlyList<AiKeyStatus>>(Statuses);
+        }
+
+        public Task<bool> DeleteKeyAsync(Guid? orgId, Guid? userId, string providerId, CancellationToken ct = default)
+        {
+            Deleted.Add((orgId, userId, providerId));
+            return Task.FromResult(DeleteResult);
+        }
     }
 
     private sealed class FakeAuthorizationService : IAuthorizationService
     {
         public bool Succeed = true;
+        public string? LastPolicy;
 
         public Task<AuthorizationResult> AuthorizeAsync(ClaimsPrincipal user, object? resource, IEnumerable<IAuthorizationRequirement> requirements)
             => Task.FromResult(Succeed ? AuthorizationResult.Success() : AuthorizationResult.Failed());
 
         public Task<AuthorizationResult> AuthorizeAsync(ClaimsPrincipal user, object? resource, string policyName)
-            => Task.FromResult(Succeed ? AuthorizationResult.Success() : AuthorizationResult.Failed());
+        {
+            LastPolicy = policyName;
+            return Task.FromResult(Succeed ? AuthorizationResult.Success() : AuthorizationResult.Failed());
+        }
+    }
+
+    private sealed class FakeAuditLogger : IAuditLogger
+    {
+        public List<AuditEntry> Entries = new();
+
+        public Task LogAsync(AuditEntry entry, CancellationToken ct = default)
+        {
+            Entries.Add(entry);
+            return Task.CompletedTask;
+        }
+
+        public Task<List<AuditEntry>> QueryAsync(AuditFilters filters, CancellationToken ct = default)
+            => Task.FromResult(Entries.ToList());
     }
 
     // ---- Helpers ----------------------------------------------------------
@@ -96,7 +144,9 @@ public class AiChatControllerTests
         bool withUser = true,
         bool withOrg = true,
         string? acceptHeader = null,
-        MemoryStream? responseBody = null)
+        MemoryStream? responseBody = null,
+        FakeAuthorizationService? authz = null,
+        FakeAuditLogger? audit = null)
     {
         var httpContext = new DefaultHttpContext();
 
@@ -115,7 +165,7 @@ public class AiChatControllerTests
         if (responseBody is not null)
             httpContext.Response.Body = responseBody;
 
-        return new AiChatController(chat, vault, new FakeAuthorizationService())
+        return new AiChatController(chat, vault, authz ?? new FakeAuthorizationService(), null, audit)
         {
             ControllerContext = new ControllerContext { HttpContext = httpContext }
         };
@@ -327,5 +377,162 @@ public class AiChatControllerTests
 
         Assert.IsType<BadRequestObjectResult>(result);
         Assert.Equal(0, body.Length);
+    }
+
+    // ---- Company and personal AI keys: /keys ------------------------------
+
+    private const string SecretKey = "sk-company-secret-value-123";
+
+    [Fact]
+    public async Task SaveKey_OrganizationScope_RequiresAdmin()
+    {
+        var vault = new FakeKeyVault();
+        var authz = new FakeAuthorizationService { Succeed = false };
+        var controller = BuildController(new FakeChatService(), vault, authz: authz);
+
+        var result = await controller.SaveKey(new AiKeyRequest("openai", SecretKey, "organization"), default);
+
+        Assert.IsType<ForbidResult>(result);
+        Assert.Equal("AdminOnly", authz.LastPolicy);
+        Assert.Empty(vault.Stored);
+    }
+
+    [Fact]
+    public async Task SaveKey_OrganizationScope_StoresForTheCallersOrg_AndAuditsWithoutTheKey()
+    {
+        var vault = new FakeKeyVault();
+        var audit = new FakeAuditLogger();
+        var controller = BuildController(new FakeChatService(), vault, audit: audit);
+
+        var result = await controller.SaveKey(new AiKeyRequest("openai", SecretKey, "organization"), default);
+
+        Assert.IsType<OkObjectResult>(result);
+        Assert.Equal((OrgId, (Guid?)null, "openai"), Assert.Single(vault.Stored));
+        var entry = Assert.Single(audit.Entries);
+        Assert.Equal("ai_key.saved", entry.Operation);
+        Assert.Equal(new[] { "provider", "scope" }, entry.Details!.Keys.OrderBy(k => k));
+        Assert.DoesNotContain(SecretKey, JsonSerializer.Serialize(entry));
+    }
+
+    [Fact]
+    public async Task SaveKey_OrganizationScope_RejectedKey_IsNotAudited()
+    {
+        var vault = new FakeKeyVault { ValidResult = false };
+        var audit = new FakeAuditLogger();
+        var controller = BuildController(new FakeChatService(), vault, audit: audit);
+
+        var result = await controller.SaveKey(new AiKeyRequest("openai", SecretKey, "organization"), default);
+
+        Assert.IsType<OkObjectResult>(result);
+        Assert.Empty(audit.Entries);
+    }
+
+    [Fact]
+    public async Task SaveKey_PersonalScope_ChecksNoPolicy_AndIsNotAudited()
+    {
+        var vault = new FakeKeyVault();
+        var authz = new FakeAuthorizationService();
+        var audit = new FakeAuditLogger();
+        var controller = BuildController(new FakeChatService(), vault, authz: authz, audit: audit);
+
+        var result = await controller.SaveKey(new AiKeyRequest("openai", SecretKey, "personal"), default);
+
+        Assert.IsType<OkObjectResult>(result);
+        Assert.Null(authz.LastPolicy);
+        Assert.Equal(((Guid?)null, (Guid?)UserId, "openai"), Assert.Single(vault.Stored));
+        Assert.Empty(audit.Entries);
+    }
+
+    [Fact]
+    public async Task ListKeys_OrganizationScope_ReturnsMetadataForTheCallersOrg()
+    {
+        var vault = new FakeKeyVault { Statuses = { new AiKeyStatus("openai", "organization", DateTime.UtcNow) } };
+        var controller = BuildController(new FakeChatService(), vault);
+
+        var result = await controller.ListKeys("organization", default);
+
+        var ok = Assert.IsType<OkObjectResult>(result);
+        Assert.Equal((OrgId, (Guid?)null), Assert.Single(vault.ListArgs));
+        var json = JsonSerializer.Serialize(ok.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.Contains("\"providerId\":\"openai\"", json);
+        Assert.DoesNotContain(SecretKey, json);
+    }
+
+    [Fact]
+    public async Task ListKeys_PersonalScope_IsTheDefault()
+    {
+        var vault = new FakeKeyVault();
+        var controller = BuildController(new FakeChatService(), vault);
+
+        Assert.IsType<OkObjectResult>(await controller.ListKeys(null, default));
+
+        Assert.Equal(((Guid?)null, (Guid?)UserId), Assert.Single(vault.ListArgs));
+    }
+
+    [Fact]
+    public async Task ListKeys_OrganizationScope_WithoutOrg_ReturnsBadRequest()
+    {
+        var controller = BuildController(new FakeChatService(), new FakeKeyVault(), withOrg: false);
+
+        var result = await controller.ListKeys("organization", default);
+
+        Assert.IsType<BadRequestObjectResult>(result);
+    }
+
+    [Fact]
+    public async Task DeleteKey_OrganizationScope_RequiresAdmin()
+    {
+        var vault = new FakeKeyVault();
+        var authz = new FakeAuthorizationService { Succeed = false };
+        var controller = BuildController(new FakeChatService(), vault, authz: authz);
+
+        var result = await controller.DeleteKey("openai", "organization", default);
+
+        Assert.IsType<ForbidResult>(result);
+        Assert.Equal("AdminOnly", authz.LastPolicy);
+        Assert.Empty(vault.Deleted);
+    }
+
+    [Fact]
+    public async Task DeleteKey_OrganizationScope_DeletesTheCallersOrgKey_AndAudits()
+    {
+        var vault = new FakeKeyVault();
+        var audit = new FakeAuditLogger();
+        var controller = BuildController(new FakeChatService(), vault, audit: audit);
+
+        var result = await controller.DeleteKey("openai", "organization", default);
+
+        Assert.IsType<NoContentResult>(result);
+        Assert.Equal((OrgId, (Guid?)null, "openai"), Assert.Single(vault.Deleted));
+        var entry = Assert.Single(audit.Entries);
+        Assert.Equal("ai_key.deleted", entry.Operation);
+        Assert.Equal(new[] { "provider", "scope" }, entry.Details!.Keys.OrderBy(k => k));
+    }
+
+    [Fact]
+    public async Task DeleteKey_NothingSaved_ReturnsNoContent_WithoutAudit()
+    {
+        var vault = new FakeKeyVault { DeleteResult = false };
+        var audit = new FakeAuditLogger();
+        var controller = BuildController(new FakeChatService(), vault, audit: audit);
+
+        var result = await controller.DeleteKey("gemini", "organization", default);
+
+        Assert.IsType<NoContentResult>(result);
+        Assert.Empty(audit.Entries);
+    }
+
+    [Fact]
+    public async Task DeleteKey_PersonalScope_DeletesTheCallersOwnKey()
+    {
+        var vault = new FakeKeyVault();
+        var authz = new FakeAuthorizationService();
+        var controller = BuildController(new FakeChatService(), vault, authz: authz);
+
+        var result = await controller.DeleteKey("openai", null, default);
+
+        Assert.IsType<NoContentResult>(result);
+        Assert.Null(authz.LastPolicy);
+        Assert.Equal(((Guid?)null, (Guid?)UserId, "openai"), Assert.Single(vault.Deleted));
     }
 }

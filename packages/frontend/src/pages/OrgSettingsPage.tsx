@@ -148,7 +148,7 @@ const OrgSettingsPage: React.FC = () => {
         <div className={styles.section} style={{ marginTop: 'var(--space-5)' }}>
           <div className={styles.sectionHeader}>
             <h2 className={styles.sectionTitle}>AI Configuration</h2>
-            <p className={styles.sectionDesc}>Set organization-wide API keys for AI model providers. Keys are validated on save and made available to all members. Personal keys, when configured, take precedence.</p>
+            <p className={styles.sectionDesc}>The company's AI keys. The infrastructure agent uses them for this organization's workspaces before any server-wide key. In AI chat, a member's personal key is used first. Keys are validated on save, stored encrypted and never shown again.</p>
           </div>
           <AiKeyManager scope="organization" />
         </div>

@@ -92,12 +92,15 @@ watcher also opens an agent session in **Ask first** mode to investigate them.
 
 The agent uses the first of these that is configured:
 
-1. `Agent:BaseUrl`: any OpenAI-compatible server, for example Ollama (`http://localhost:11434/v1`) or
+1. The company key: the AI key saved for the workspace's organization (see [Company AI key](#company-ai-key)).
+2. `Agent:BaseUrl`: any OpenAI-compatible server, for example Ollama (`http://localhost:11434/v1`) or
    LM Studio (`http://localhost:1234/v1`). Set `Agent:Model` to a model that supports tool calling.
-2. `Agent:Provider` + `Agent:ApiKey`, where the provider is `anthropic`, `openai`, `deepseek` or `gemini`.
-3. The keys of the `Ai` section (`Ai:AnthropicApiKey`, `Ai:OpenAiApiKey`).
-4. Environment variables `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, `GEMINI_API_KEY`.
-5. A personal or organization key saved in the platform's AI settings.
+3. `Agent:Provider` + `Agent:ApiKey`, where the provider is `anthropic`, `openai`, `deepseek` or `gemini`.
+4. The keys of the `Ai` section (`Ai:AnthropicApiKey`, `Ai:OpenAiApiKey`).
+5. Environment variables `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, `GEMINI_API_KEY`.
+6. The personal key of the session's user, saved under Profile → Personal AI Keys.
+
+Server settings (2 to 5) are the fallback for companies that have not saved a key.
 
 Default models (override with `Agent:Model`):
 
@@ -120,7 +123,31 @@ $env:Agent__BaseUrl = "http://localhost:11434/v1"; $env:Agent__Model = "qwen3"
 ```
 
 For Docker deployments set `AGENT_PROVIDER`, `AGENT_API_KEY`, `AGENT_MODEL` or `AGENT_BASE_URL` in
-`deploy/.env`. The agent tab shows which model is in use and how it was configured.
+`deploy/.env`. The agent tab shows the provider and model in use. Its badge adds "company key" or
+"personal key" when a saved key is used, and the badge tooltip names the source of a server setting.
+
+### Company AI key
+
+Each company (organization) can save its own AI key, and the agent uses it for that company's workspaces.
+
+- **Where:** Settings → Company AI key, or Org Settings → AI Configuration. Both show the same keys.
+- **Who:** any member of the company can list which providers have a saved key and when each was updated. Only
+  organization admins can save, replace or remove a key. In Settings, operators see the status read-only.
+- **Storage:** a key is checked with the provider before it is saved, stored encrypted, and never shown or
+  returned again. Saving and removing write the audit entries `ai_key.saved` and `ai_key.deleted`, whose
+  details hold only the provider and the scope.
+- **One key per provider** (Anthropic, OpenAI, DeepSeek, Gemini). With several saved keys the agent takes
+  the `Agent:Provider` one first if that setting is set, then anthropic, openai, deepseek, gemini.
+- **Model:** the provider's default model from the table above. `Agent:Model` applies to a company key
+  only when `Agent:Provider` names the same provider.
+- **Watcher:** sessions the AWS watcher opens use the workspace company's key too.
+- **Local mode** (`Platform:DeploymentMode=local`): the built-in "Local Development" organization is the
+  company, so a key saved in Settings is used for workspaces that have no organization. A workspace that
+  belongs to another organization never falls back to it.
+- **Isolation:** the agent looks up a company key only for the workspace's own organization, so one
+  company's key is never used for another company's workspaces.
+
+AI chat keeps its own order: the member's personal key first, then the company key.
 
 ## Settings (`Agent` section)
 
@@ -143,9 +170,11 @@ several API instances behind a load balancer would need a shared store.
 
 All endpoints are under `/api/v1/agent` and require the `OperatorOrAdmin` policy.
 
+Saved AI keys are managed through `GET/PUT/DELETE /api/v1/ai/keys` (`GET ?scope=`, `PUT` with `provider`, `apiKey`, `scope`, `DELETE /{provider}?scope=`; `scope=organization` is the company key).
+
 | Method | Path | Purpose |
 |--------|------|---------|
-| GET | `status` | Model in use, flags, tool list |
+| GET | `status?workspaceId=` | Model in use (for that workspace's company when `workspaceId` is given), flags, tool list |
 | POST | `sessions` | Create a session (`workspaceId`, `mode`, `target`, optional first `message`) |
 | GET | `sessions?workspaceId=` | List sessions |
 | GET | `sessions/{id}` | Session with all events |

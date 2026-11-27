@@ -39,8 +39,11 @@ public class GeminiModelProvider : IModelProvider
     {
         try
         {
+            // The key goes in a header so it never ends up in a URL (and in request logs).
             var client = _http.CreateClient();
-            var resp = await client.GetAsync($"https://generativelanguage.googleapis.com/v1/models?key={apiKey}", ct);
+            using var httpReq = new HttpRequestMessage(HttpMethod.Get, "https://generativelanguage.googleapis.com/v1/models");
+            httpReq.Headers.Add("x-goog-api-key", apiKey);
+            using var resp = await client.SendAsync(httpReq, ct);
             return resp.IsSuccessStatusCode;
         }
         catch { return false; }

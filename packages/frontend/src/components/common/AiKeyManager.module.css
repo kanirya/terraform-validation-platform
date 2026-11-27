@@ -30,6 +30,9 @@
 .input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-muted); }
 .input:disabled { opacity: 0.5; cursor: not-allowed; }
 
+.status { font-size: var(--font-size-xs); color: var(--text-muted); }
+.statusSaved { color: var(--color-success); }
+
 .feedback { font-size: var(--font-size-xs); display: flex; align-items: center; gap: 4px; }
 .feedbackSuccess { color: var(--color-success); }
 .feedbackError { color: var(--color-error); }

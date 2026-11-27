@@ -48,7 +48,7 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message.replace(/^API 
 const AgentWorkbench: React.FC<AgentWorkbenchProps> = ({ workspaceId, workspaceName }) => {
   const [view, setView] = useState<View>('agent');
   const [selected, setSelected] = useState<string | null>(null);
-  const status = useQuery({ queryKey: ['agent-status'], queryFn: getAgentStatus, staleTime: 60_000 });
+  const status = useQuery({ queryKey: ['agent-status', workspaceId], queryFn: () => getAgentStatus(workspaceId), staleTime: 60_000 });
 
   const openSession = (id: string) => {
     setSelected(id);
@@ -98,6 +98,7 @@ const ModelBadge: React.FC<{ status?: AgentStatus }> = ({ status }) => {
   return (
     <span className={styles.modelBadge} title={`Configured through ${status.source}`}>
       <span className={styles.liveDot} /> {status.provider} · {status.model}
+      {(status.source === 'company key' || status.source === 'personal key') && <> · {status.source}</>}
     </span>
   );
 };

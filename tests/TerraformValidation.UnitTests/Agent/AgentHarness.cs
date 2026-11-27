@@ -20,12 +20,14 @@ internal sealed class FakeLlm : IAgentLlmClient
     public List<Func<IReadOnlyList<AgentLlmMessage>, AgentLlmResponse>> Script { get; } = new();
     public List<List<AgentLlmMessage>> Calls { get; } = new();
     public List<string> SystemPrompts { get; } = new();
+    public List<AgentLlmEndpoint> Endpoints { get; } = new();
 
     public Task<AgentLlmResponse> CompleteAsync(AgentLlmEndpoint endpoint, string systemPrompt, IReadOnlyList<AgentLlmMessage> messages,
         IReadOnlyList<AgentToolSpec> tools, int maxTokens, double temperature, CancellationToken ct)
     {
         lock (this)
         {
+            Endpoints.Add(endpoint);
             Calls.Add(messages.ToList());
             SystemPrompts.Add(systemPrompt);
             var index = _callNumber++;
@@ -118,6 +120,58 @@ internal sealed class FakeAudit : IAuditLogger
     public Task<List<AuditEntry>> QueryAsync(AuditFilters filters, CancellationToken ct = default) => Task.FromResult(Entries.ToList());
 }
 
+/// <summary>An in-memory key vault that records which organizations it was asked about.</summary>
+internal sealed class FakeKeyVault : IAiKeyVault
+{
+    public Dictionary<(Guid Org, string Provider), string> OrgKeys { get; } = new();
+    public Dictionary<(Guid User, string Provider), string> UserKeys { get; } = new();
+    public List<Guid> OrgLookups { get; } = new();
+    public bool Throw { get; set; }
+
+    public Task<string?> ResolveKeyAsync(Guid userId, Guid orgId, string providerId, CancellationToken ct = default) =>
+        Task.FromResult(UserKeys.GetValueOrDefault((userId, providerId)) ?? OrgKeys.GetValueOrDefault((orgId, providerId)));
+
+    public Task StoreKeyAsync(Guid? orgId, Guid? userId, string providerId, string apiKey, CancellationToken ct = default)
+    {
+        if (userId is { } user) UserKeys[(user, providerId)] = apiKey;
+        else if (orgId is { } org) OrgKeys[(org, providerId)] = apiKey;
+        return Task.CompletedTask;
+    }
+
+    public async Task<bool> ValidateAndStoreAsync(Guid? orgId, Guid? userId, string providerId, string apiKey, CancellationToken ct = default)
+    {
+        await StoreKeyAsync(orgId, userId, providerId, apiKey, ct);
+        return true;
+    }
+
+    public Task<string?> GetOrganizationKeyAsync(Guid orgId, string providerId, CancellationToken ct = default)
+    {
+        lock (OrgLookups) OrgLookups.Add(orgId);
+        if (Throw) throw new InvalidOperationException("vault unavailable");
+        return Task.FromResult(OrgKeys.GetValueOrDefault((orgId, providerId)));
+    }
+
+    public Task<string?> GetPersonalKeyAsync(Guid userId, string providerId, CancellationToken ct = default)
+    {
+        if (Throw) throw new InvalidOperationException("vault unavailable");
+        return Task.FromResult(UserKeys.GetValueOrDefault((userId, providerId)));
+    }
+
+    public Task<IReadOnlyList<AiKeyStatus>> ListKeysAsync(Guid? orgId, Guid? userId, CancellationToken ct = default)
+    {
+        IReadOnlyList<AiKeyStatus> list = userId is { } user
+            ? UserKeys.Keys.Where(k => k.User == user).Select(k => new AiKeyStatus(k.Provider, "personal", DateTime.UtcNow)).ToList()
+            : orgId is { } org
+                ? OrgKeys.Keys.Where(k => k.Org == org).Select(k => new AiKeyStatus(k.Provider, "organization", DateTime.UtcNow)).ToList()
+                : new List<AiKeyStatus>();
+        return Task.FromResult(list);
+    }
+
+    public Task<bool> DeleteKeyAsync(Guid? orgId, Guid? userId, string providerId, CancellationToken ct = default) =>
+        Task.FromResult(userId is { } user ? UserKeys.Remove((user, providerId))
+            : orgId is { } org && OrgKeys.Remove((org, providerId)));
+}
+
 /// <summary>An agent wired like the API (runner, toolbox, store, watcher) with fakes for the model and AWS.</summary>
 internal sealed class AgentHarness : IDisposable
 {
@@ -136,7 +190,8 @@ internal sealed class AgentHarness : IDisposable
     public AgentStore Store => Services.GetRequiredService<AgentStore>();
     public AgentWatcher Watcher => Services.GetRequiredService<AgentWatcher>();
 
-    public AgentHarness(bool modelConfigured = true, Action<FeatureFlagsConfig>? flags = null)
+    public AgentHarness(bool modelConfigured = true, Action<FeatureFlagsConfig>? flags = null,
+        IAiKeyVault? vault = null, Guid? localOrganizationId = null)
     {
         Root = Path.Combine(Path.GetTempPath(), "tfvp-agent-tests", Guid.NewGuid().ToString("N")[..10]);
         SourceDir = Path.Combine(Root, "workspace dir"); // note the space
@@ -165,7 +220,7 @@ internal sealed class AgentHarness : IDisposable
         services.AddSingleton<IAuditLogger>(Audit);
         services.AddSingleton<IAgentLlmClient>(Llm);
         services.AddSingleton<AgentStore>();
-        services.AddScoped(_ => new AgentEndpointResolver(Config, new AiConfig { OpenAiApiKey = "", AnthropicApiKey = "" }, null, _ => null));
+        services.AddScoped(_ => new AgentEndpointResolver(Config, new AiConfig { OpenAiApiKey = "", AnthropicApiKey = "" }, vault, _ => null, localOrganizationId));
         services.AddScoped<AgentToolbox>();
         services.AddSingleton<AgentRunner>();
         services.AddSingleton<AgentWatcher>();

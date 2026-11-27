@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using System.Security.Claims;
+using TerraformValidation.Api.Auditing;
 using TerraformValidation.Application.Interfaces;
 
 namespace TerraformValidation.Api.Controllers;
@@ -16,6 +17,9 @@ namespace TerraformValidation.Api.Controllers;
 ///   PUT    /api/v1/ai/preferences                — save the model preference at user or workspace level (28.3)
 ///   GET    /api/v1/ai/conversations/{workspaceId}— conversation history for the current user (28.4)
 ///   DELETE /api/v1/ai/conversations/{workspaceId}— clear conversation history for the current user (28.5)
+///   GET    /api/v1/ai/keys?scope=                — which providers have a saved key (metadata only, never the key)
+///   PUT    /api/v1/ai/keys                       — validate and save a personal or company (organization) key
+///   DELETE /api/v1/ai/keys/{provider}?scope=     — remove a saved personal or company key
 ///
 /// When the request specifies a provider without a configured key a 400 is returned (28.6).
 /// When the Accept header includes "text/event-stream" the response is streamed via SSE (28.7).
@@ -38,14 +42,16 @@ public class AiChatController : ControllerBase
     private readonly IAiKeyVault _keyVault;
     private readonly IAuthorizationService _authz;
     private readonly TerraformValidation.Infrastructure.Auth.WorkspaceAccessService? _access;
+    private readonly IAuditLogger? _audit;
 
     public AiChatController(IAiChatService chat, IAiKeyVault keyVault, IAuthorizationService authz,
-        TerraformValidation.Infrastructure.Auth.WorkspaceAccessService? access = null)
+        TerraformValidation.Infrastructure.Auth.WorkspaceAccessService? access = null, IAuditLogger? audit = null)
     {
         _chat = chat;
         _keyVault = keyVault;
         _authz = authz;
         _access = access;
+        _audit = audit;
     }
 
     /// <summary>
@@ -151,12 +157,37 @@ public class AiChatController : ControllerBase
     }
 
     // -----------------------------------------------------------------------
+    // GET /api/v1/ai/keys?scope=organization|personal — which providers have a
+    // saved key and when each was updated. Any member may see the company's
+    // status (ViewerOrAbove, inherited from the controller). Key material is
+    // never returned. Without scope=organization the caller's personal keys
+    // are listed.
+    // -----------------------------------------------------------------------
+
+    [HttpGet("keys")]
+    public async Task<IActionResult> ListKeys([FromQuery] string? scope, CancellationToken ct)
+    {
+        if (!TryGetUserId(out var userId)) return Unauthorized();
+
+        if (IsOrganizationScope(scope))
+        {
+            if (!TryGetOrgId(out var orgId))
+                return BadRequest(new { error = new { code = "ORG_REQUIRED", message = "Missing organization context" } });
+            return Ok(await _keyVault.ListKeysAsync(orgId, null, ct));
+        }
+
+        return Ok(await _keyVault.ListKeysAsync(null, userId, ct));
+    }
+
+    // -----------------------------------------------------------------------
     // PUT /api/v1/ai/keys — validate an AI provider API key against the provider
     // and store it at organization or personal scope (Req 11.1, 11.4, 11.6).
     //
-    // Organization-scoped keys are shared with every member, so writing one
-    // requires the OperatorOrAdmin policy. Personal keys are per-user and may be
-    // set by any authenticated caller (ViewerOrAbove, inherited from the controller).
+    // Organization-scoped keys are the company's key: the agent uses them for
+    // every workspace of the organization, so saving or replacing one requires
+    // the AdminOnly policy and is audited (provider and scope only, never the
+    // key). Personal keys are per-user and may be set by any authenticated
+    // caller (ViewerOrAbove, inherited from the controller).
     // Returns { valid } indicating whether the provider accepted the key.
     // -----------------------------------------------------------------------
 
@@ -167,24 +198,67 @@ public class AiChatController : ControllerBase
         if (req is null || string.IsNullOrWhiteSpace(req.Provider) || string.IsNullOrWhiteSpace(req.ApiKey))
             return BadRequest(new { error = new { code = "INVALID_REQUEST", message = "'provider' and 'apiKey' fields are required" } });
 
-        var isOrgScope = string.Equals(req.Scope, "organization", StringComparison.OrdinalIgnoreCase);
-
-        if (isOrgScope)
+        if (IsOrganizationScope(req.Scope))
         {
-            // Shared, org-wide key: require operator/admin (respects the dev-mode policy bypass).
-            var authorized = await _authz.AuthorizeAsync(User, null, "OperatorOrAdmin");
+            // The company key: admins only (respects the dev-mode policy bypass).
+            var authorized = await _authz.AuthorizeAsync(User, null, "AdminOnly");
             if (!authorized.Succeeded) return Forbid();
 
             if (!TryGetOrgId(out var orgId))
                 return BadRequest(new { error = new { code = "ORG_REQUIRED", message = "Missing organization context" } });
 
             var valid = await _keyVault.ValidateAndStoreAsync(orgId, null, req.Provider, req.ApiKey.Trim(), ct);
+            if (valid) await AuditCompanyKeyAsync("ai_key.saved", req.Provider, orgId, ct);
             return Ok(new { valid });
         }
 
         var validPersonal = await _keyVault.ValidateAndStoreAsync(null, userId, req.Provider, req.ApiKey.Trim(), ct);
         return Ok(new { valid = validPersonal });
     }
+
+    // -----------------------------------------------------------------------
+    // DELETE /api/v1/ai/keys/{provider}?scope=organization|personal — remove a
+    // saved key. Removing the company key requires AdminOnly and is audited.
+    // Without scope=organization the caller's personal key is removed. Returns
+    // 204 whether or not a key was saved.
+    // -----------------------------------------------------------------------
+
+    [HttpDelete("keys/{provider}")]
+    public async Task<IActionResult> DeleteKey(string provider, [FromQuery] string? scope, CancellationToken ct)
+    {
+        if (!TryGetUserId(out var userId)) return Unauthorized();
+
+        if (IsOrganizationScope(scope))
+        {
+            var authorized = await _authz.AuthorizeAsync(User, null, "AdminOnly");
+            if (!authorized.Succeeded) return Forbid();
+
+            if (!TryGetOrgId(out var orgId))
+                return BadRequest(new { error = new { code = "ORG_REQUIRED", message = "Missing organization context" } });
+
+            if (await _keyVault.DeleteKeyAsync(orgId, null, provider, ct))
+                await AuditCompanyKeyAsync("ai_key.deleted", provider, orgId, ct);
+            return NoContent();
+        }
+
+        await _keyVault.DeleteKeyAsync(null, userId, provider, ct);
+        return NoContent();
+    }
+
+    /// <summary>Audits a company key change. The details carry the provider and scope only, never the key.</summary>
+    private Task AuditCompanyKeyAsync(string operation, string provider, Guid orgId, CancellationToken ct) =>
+        _audit is null
+            ? Task.CompletedTask
+            : _audit.LogAsync(this.BuildAuditEntry(
+                operation: operation,
+                outcome: "success",
+                resourceType: "ai-key",
+                resourceId: provider,
+                organizationId: orgId,
+                details: new Dictionary<string, object> { ["provider"] = provider, ["scope"] = "organization" }), ct);
+
+    private static bool IsOrganizationScope(string? scope) =>
+        string.Equals(scope, "organization", StringComparison.OrdinalIgnoreCase);
 
     // -----------------------------------------------------------------------
     // GET /api/v1/ai/conversations/{workspaceId}  (28.4)

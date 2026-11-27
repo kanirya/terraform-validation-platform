@@ -187,7 +187,7 @@ const ProfilePage: React.FC = () => {
           <div className={styles.section}>
             <h2 className={styles.sectionTitle}>Personal AI Keys</h2>
             <p style={{ fontSize: 'var(--font-size-sm)', color: 'var(--text-secondary)', margin: '0 0 var(--space-4)' }}>
-              Add your own API keys for any AI model provider. When set, your personal key is used instead of the organization key. Keys are validated on save.
+              Add your own API keys for any AI model provider. AI chat uses your personal key instead of the company key. The infrastructure agent uses it only when neither the company nor the server has a key. Keys are validated on save.
             </p>
             <AiKeyManager scope="personal" />
           </div>

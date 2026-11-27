@@ -43,13 +43,12 @@ public class ClaudeModelProvider : IModelProvider
     {
         try
         {
+            // Listing models checks the key without depending on a particular model name or spending tokens.
             var client = _http.CreateClient();
-            var body = new { model = "claude-sonnet-4-20250514", max_tokens = 1, messages = new[] { new { role = "user", content = "hi" } } };
-            var httpReq = new HttpRequestMessage(HttpMethod.Post, "https://api.anthropic.com/v1/messages");
+            using var httpReq = new HttpRequestMessage(HttpMethod.Get, "https://api.anthropic.com/v1/models");
             httpReq.Headers.Add("x-api-key", apiKey);
             httpReq.Headers.Add("anthropic-version", "2023-06-01");
-            httpReq.Content = JsonContent.Create(body);
-            var resp = await client.SendAsync(httpReq, ct);
+            using var resp = await client.SendAsync(httpReq, ct);
             return resp.IsSuccessStatusCode;
         }
         catch { return false; }

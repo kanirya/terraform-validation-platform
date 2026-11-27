@@ -115,8 +115,9 @@ local workspaces may use, under `Platform:Workspace:AllowedRoots`. The checked-i
 
 The agent tab needs an AI model. Set one before starting the API, for example
 `$env:Agent__Provider = "anthropic"; $env:Agent__ApiKey = "<key>"`, or run a local model with Ollama and set
-`$env:Agent__BaseUrl = "http://localhost:11434/v1"` and `$env:Agent__Model = "qwen3"`. Without a model the
-tab shows how to configure one. See `docs/ai-agent.md` for the tools, safety rules and the AWS watcher.
+`$env:Agent__BaseUrl = "http://localhost:11434/v1"` and `$env:Agent__Model = "qwen3"`. Instead of a server
+setting, an organization admin can save the company's key in the app under Settings → Company AI key; the
+agent then uses that key for the company's workspaces. Without a model the tab shows how to configure one. See `docs/ai-agent.md` for the tools, safety rules and the AWS watcher.
 
 ## Terraform Sample Folder
 

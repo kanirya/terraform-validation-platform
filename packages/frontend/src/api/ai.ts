@@ -38,7 +38,13 @@ export function setAiPreference(req: { provider: string; scope: string; scopeId?
 export function sendAiChatMessage(workspaceId: string, message: string, provider?: string) { return fetchApi<{ response: string; provider: string }>('/api/v1/ai/chat', { method: 'POST', body: JSON.stringify({ workspaceId, message, provider }) }); }
 export function getAiConversation(workspaceId: string) { return fetchApi<any[]>(`/api/v1/ai/conversations/${workspaceId}`); }
 export function clearAiConversation(workspaceId: string) { return fetchApi<void>(`/api/v1/ai/conversations/${workspaceId}`, { method: 'DELETE' }); }
-export function saveAiApiKey(provider: string, apiKey: string, scope: 'personal' | 'organization') { return fetchApi<{ valid: boolean }>('/api/v1/ai/keys', { method: 'PUT', body: JSON.stringify({ provider, apiKey, scope }) }); }
+// Saved AI keys. 'organization' is the company key (admins save it, every member sees its status);
+// 'personal' is the caller's own key. The server never returns key material, only which providers have one.
+export type AiKeyScope = 'personal' | 'organization';
+export interface AiKeyStatus { providerId: string; scope: AiKeyScope; updatedAt: string; }
+export function listAiKeys(scope: AiKeyScope) { return fetchApi<AiKeyStatus[]>(`/api/v1/ai/keys?scope=${scope}`); }
+export function saveAiApiKey(provider: string, apiKey: string, scope: AiKeyScope) { return fetchApi<{ valid: boolean }>('/api/v1/ai/keys', { method: 'PUT', body: JSON.stringify({ provider, apiKey, scope }) }); }
+export function deleteAiApiKey(provider: string, scope: AiKeyScope) { return fetchApi<void>(`/api/v1/ai/keys/${encodeURIComponent(provider)}?scope=${scope}`, { method: 'DELETE' }); }
 
 // AI Agent
 export function aiAgentExecute(req: { taskType: string; workspaceId: string; userInstruction?: string; dryRun: boolean; parameters?: Record<string, string> }) { return fetchApi<any>('/api/v1/ai/agent/execute', { method: 'POST', body: JSON.stringify(req) }); }

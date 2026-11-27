@@ -84,6 +84,47 @@ public class AiKeyVaultService : IAiKeyVault
         return true;
     }
 
+    public async Task<string?> GetOrganizationKeyAsync(Guid orgId, string providerId, CancellationToken ct = default)
+    {
+        var row = await _repo.GetOrgKeyAsync(orgId, providerId, ct);
+        return row is null ? null : await ReadKeyAsync(row, ct);
+    }
+
+    public async Task<string?> GetPersonalKeyAsync(Guid userId, string providerId, CancellationToken ct = default)
+    {
+        var row = await _repo.GetUserKeyAsync(userId, providerId, ct);
+        return row is null ? null : await ReadKeyAsync(row, ct);
+    }
+
+    public async Task<IReadOnlyList<AiKeyStatus>> ListKeysAsync(Guid? orgId, Guid? userId, CancellationToken ct = default)
+    {
+        var result = new List<AiKeyStatus>();
+        if (userId is null && orgId is null) return result;
+        var scope = userId is not null ? "personal" : "organization";
+
+        // Metadata only: the rows are never decrypted here.
+        foreach (var providerId in _providers.Select(p => p.ProviderId))
+        {
+            var row = await FindRowAsync(orgId, userId, providerId, ct);
+            if (row is not null) result.Add(new AiKeyStatus(row.ProviderId, scope, row.UpdatedAt));
+        }
+        return result;
+    }
+
+    public async Task<bool> DeleteKeyAsync(Guid? orgId, Guid? userId, string providerId, CancellationToken ct = default)
+    {
+        var row = await FindRowAsync(orgId, userId, providerId, ct);
+        if (row is null) return false;
+        await _repo.DeleteAsync(row.Id, ct);
+        return true;
+    }
+
+    /// <summary>Same scope rule as <see cref="IAiApiKeyRepository.UpsertAsync"/>: a user id means personal, else the org.</summary>
+    private Task<AiApiKey?> FindRowAsync(Guid? orgId, Guid? userId, string providerId, CancellationToken ct) =>
+        userId is { } user ? _repo.GetUserKeyAsync(user, providerId, ct)
+        : orgId is { } org ? _repo.GetOrgKeyAsync(org, providerId, ct)
+        : Task.FromResult<AiApiKey?>(null);
+
     private Task<string?> ReadKeyAsync(AiApiKey key, CancellationToken ct)
         => _secrets.ReadAsync(key, key.EncryptedKey, _legacyCipher.Decrypt, ct);
 }

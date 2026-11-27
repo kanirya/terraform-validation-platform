@@ -155,8 +155,11 @@ export interface AgentWorkspaceFindings {
   history: AgentWatchCheck[];
 }
 
-export function getAgentStatus() {
-  return fetchApi<AgentStatus>('/api/v1/agent/status');
+/** With a workspace id the model is resolved for that workspace's company (its saved company key). */
+export function getAgentStatus(workspaceId?: string) {
+  return fetchApi<AgentStatus>(workspaceId
+    ? `/api/v1/agent/status?workspaceId=${encodeURIComponent(workspaceId)}`
+    : '/api/v1/agent/status');
 }
 
 export function listAgentSessions(workspaceId: string) {
