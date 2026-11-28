@@ -132,7 +132,7 @@ jobs:
           echo "Checkov findings: ${TOTAL} total, ${BLOCKING} at or above ${IAC_SEVERITY_THRESHOLD}"
 
       - name: Upload SARIF to code scanning
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         continue-on-error: true
         with:
           sarif_file: results_sarif.sarif
@@ -265,7 +265,7 @@ jobs:
         run: echo "value=$(echo '${{ matrix.dir }}' | tr -c '[:alnum:]' '-' | sed 's/-\+/-/g; s/^-//; s/-$//')" >> "$GITHUB_OUTPUT"
 
       - name: Upload SARIF to code scanning
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         continue-on-error: true
         with:
           sarif_file: ${{ matrix.dir }}/tfsec-results.sarif
