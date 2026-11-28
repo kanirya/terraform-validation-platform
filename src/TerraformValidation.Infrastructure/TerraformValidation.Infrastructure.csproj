@@ -21,7 +21,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="AWSSDK.CloudTrail" Version="4.0.101.14" />
+    <PackageReference Include="AWSSDK.CloudTrail" Version="4.1.0.2" />
     <PackageReference Include="AWSSDK.CloudWatchLogs" Version="4.0.101.3" />
     <PackageReference Include="AWSSDK.DynamoDBv2" Version="4.0.17.9" />
     <PackageReference Include="AWSSDK.EC2" Version="4.0.18" />
