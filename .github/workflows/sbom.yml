@@ -44,7 +44,7 @@ jobs:
         run: mkdir -p sbom
 
       - name: Generate CycloneDX SBOM for backend artifacts
-        uses: anchore/sbom-action@v0.24.0
+        uses: anchore/sbom-action@v0.24.4
         with:
           path: artifacts/publish
           format: cyclonedx-json
@@ -95,7 +95,7 @@ jobs:
         run: mkdir -p sbom
 
       - name: Generate CycloneDX SBOM for frontend package
-        uses: anchore/sbom-action@v0.24.0
+        uses: anchore/sbom-action@v0.24.4
         with:
           path: packages/frontend
           format: cyclonedx-json
