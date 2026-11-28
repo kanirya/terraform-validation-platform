@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { login as apiLogin } from '../api/client';
+import { fetchApi } from '../api/http';
 import { getSsoStatus, ssoLoginUrl } from '../api/sso';
 import { useAuth } from '../contexts/AuthContext';
 import { useOrg } from '../contexts/OrgContext';
@@ -194,12 +195,12 @@ const LoginPage: React.FC = () => {
     e.preventDefault();
     setError(null); setLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/api/v1/auth/organizations`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+      // fetchApi sends credentials, so the session cookie set by the API is stored and the new
+      // admin stays signed in (a plain fetch dropped the cookie and the next request bounced to /login).
+      const data = await fetchApi<any>('/api/v1/auth/organizations', {
+        method: 'POST',
         body: JSON.stringify({ orgName, slug: orgSlug, email, password, fullName }),
       });
-      const data = await res.json();
-      if (!res.ok) { setError(data.error ?? 'Failed to create organization'); setLoading(false); return; }
       const org = data.organization;
       const orgs = [{ id: org.id, name: org.name, slug: org.slug, role: 'admin' }];
       const authUser = { ...data.user, orgRole: 'admin' };
@@ -209,7 +210,9 @@ const LoginPage: React.FC = () => {
       sessionStorage.setItem('selected_org_slug', org.slug);
       const from = (location.state as any)?.from?.pathname || `/app/${org.slug}/workspaces`;
       navigate(from, { replace: true });
-    } catch (err: any) { setError(err?.message ?? 'Failed to create organization'); }
+    } catch (err: any) {
+      setError(String(err?.message ?? 'Failed to create organization').replace(/^API \d+: /, ''));
+    }
     setLoading(false);
   };
 

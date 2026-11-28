@@ -26,13 +26,13 @@
 .modeBtnActive { background: rgba(255,255,255,0.08); color: #fff; box-shadow: 0 1px 3px rgba(0,0,0,0.3); }
 
 .form { display: flex; flex-direction: column; gap: 20px; }
-.field { display: flex; flex-direction: column; gap: 6px; }
+.field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .field label { font-size: 12px; font-weight: 500; color: rgba(255,255,255,0.5); letter-spacing: 0.02em; }
 .field input { padding: 12px 14px; border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; background: rgba(255,255,255,0.03); color: #fff; font-size: 14px; font-family: var(--font-family); transition: all 0.2s; }
 .field input:focus { outline: none; border-color: #6366f1; box-shadow: 0 0 0 3px rgba(99,102,241,0.15); background: rgba(255,255,255,0.05); }
 .field input::placeholder { color: rgba(255,255,255,0.2); }
 
-.fieldRow { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.fieldRow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
 
 .error { color: #ef4444; font-size: 13px; text-align: center; padding: 10px 14px; background: rgba(239,68,68,0.08); border: 1px solid rgba(239,68,68,0.15); border-radius: 10px; }
 

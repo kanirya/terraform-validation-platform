@@ -230,7 +230,40 @@ public class AuthController : ControllerBase
         if (org is null || user is null) return BadRequest(new { error });
         var token = _auth.GenerateToken(user, org.Id.ToString(), "admin");
         var (refreshToken, _) = await _auth.GenerateRefreshTokenAsync(user.Id, ct);
-        return Ok(new { token, refreshToken, user = new { user.Id, user.Email, user.FullName }, organization = new { org.Id, org.Name, org.Slug } });
+        var orgs = await _auth.GetUserOrgsAsync(user.Id, ct);
+
+        // Sign the new admin in, like register and login do. Without the session cookie the browser
+        // was sent back to the login page on the first request after sign-up.
+        var ip = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        var ua = HttpContext.Request.Headers.UserAgent.ToString();
+        var session = await _sessions.CreateSessionAsync(user.Id, ip, ua, ct);
+        Response.SetSessionCookies(session.SessionCookieValue, session.CsrfToken, session.ExpiresAt);
+
+        try { await _security.LogEventAsync(user.Id, "login", ip, ua, "organization created", "info", ct); }
+        catch { /* don't fail sign-up if event logging fails */ }
+        await _auditLogger.LogAsync(new AuditEntry
+        {
+            Id = Guid.NewGuid(),
+            Timestamp = DateTime.UtcNow,
+            UserId = user.Id.ToString(),
+            ActorEmail = user.Email,
+            Operation = "organization.created",
+            Outcome = "success",
+            ResourceType = "organization",
+            ResourceId = org.Id.ToString(),
+            OrganizationId = org.Id,
+            IpAddress = ip
+        }, ct);
+
+        return Ok(new
+        {
+            token,
+            refreshToken,
+            csrfToken = session.CsrfToken,
+            user = new { user.Id, user.Email, user.FullName },
+            organization = new { org.Id, org.Name, org.Slug },
+            organizations = orgs,
+        });
     }
 
     [HttpPost("refresh")]
