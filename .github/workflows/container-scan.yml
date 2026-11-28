@@ -74,7 +74,7 @@ jobs:
             trivy-db-
 
       - name: Scan image (JSON report)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: image
           image-ref: ${{ env.IMAGE_REF }}
@@ -87,7 +87,7 @@ jobs:
           exit-code: '0'
 
       - name: Scan image (SARIF for code scanning)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         env:
           # DB already fetched by the previous step in this job.
           TRIVY_SKIP_DB_UPDATE: 'true'
